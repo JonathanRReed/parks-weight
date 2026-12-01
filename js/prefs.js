@@ -13,6 +13,9 @@ export function initPrefs() {
     });
   };
 
+  // Nothing to send: the choices save as they change. An inline onsubmit would be blocked by the CSP.
+  form.addEventListener("submit", (event) => event.preventDefault());
+
   form.addEventListener("change", (event) => {
     const { name, value } = event.target;
     if (name === "theme") setThemePref(value);

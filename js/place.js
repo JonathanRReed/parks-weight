@@ -10,7 +10,7 @@ function facts(place) {
     ["Square km", areaText(km2Of(place))],
   ];
   if (place.states.length) rows.push(["Where", place.states.join(", ")]);
-  if (place.visitors) rows.push(["Visitors in 2023", fmt(place.visitors)]);
+  if (place.visitors) rows.push(["Visitors in 2025", fmt(place.visitors)]);
   if (place.year) rows.push(["Established", String(place.year)]);
   return rows;
 }
@@ -26,7 +26,7 @@ function notes(place) {
     const r = yellowstone.acres / place.acres;
     lines.push(r >= 1.05 ? `${fmt(r, 1)} of these fit in Yellowstone` : `Yellowstone fits in this ${fmt(1 / r, 1)} times`);
   }
-  if (place.visitors) lines.push(`${fmt(place.visitors / Math.max(place.acres, 1), 1)} visitors per acre in 2023`);
+  if (place.visitors) lines.push(`${fmt(place.visitors / Math.max(place.acres, 1), 1)} visitors per acre in 2025`);
   if (place.year === 1872) lines.push("The first national park in the world");
   return lines;
 }
