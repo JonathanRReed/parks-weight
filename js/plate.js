@@ -1,4 +1,4 @@
-import { KINDS } from "./data.js";
+import { KINDS, getPlace } from "./data.js";
 import { el, esc, fmt } from "./util.js";
 
 const KM_PER_UNIT = 0.04;
@@ -117,11 +117,50 @@ export function fitBox(place, pad = 1.18) {
   return `${cx - size / 2} ${cy - size / 2} ${size} ${size}`;
 }
 
-export function thumb(place) {
+const spanOf = (b) => Math.max(b[2] - b[0], b[3] - b[1]);
+
+// Same-scale thumbnails. A card thumb is about 136px wide on every layout, so these fractions
+// of the shared viewBox match the compare plate's rule: an outline under 16px gets a 13px ring.
+const SPECK = 0.12;
+const RING = 0.095;
+
+/**
+ * The one viewBox side that fits the widest place in `list` in its card, padded as fitBox pads
+ * a lone place. Only the outlines that could be the widest are parsed: a place's raw bbox is never
+ * smaller than its laid-out box, so once raw spans drop below the best laid-out span, stop.
+ * `specks` counts places sure to be under the ring threshold (by raw bbox, so it never overcounts).
+ */
+export function sameScale(list) {
+  const raw = list.map((p) => [spanOf(p.shape.bbox), p]).sort((a, b) => b[0] - a[0]);
+  let widest = 24;
+  for (const [span, p] of raw) {
+    if (span <= widest) break;
+    widest = Math.max(widest, spanOf(layoutOf(p).box));
+  }
+  const side = widest * 1.18;
+  const specks = raw.reduce((n, [span]) => n + (span < SPECK * side ? 1 : 0), 0);
+  return { side, specks };
+}
+
+/**
+ * A card thumbnail. With no `side` the outline is fitted to its card. With a shared `side` every
+ * outline is drawn at that one scale, and one too small to see gets a ring that marks where it is.
+ * The ring is a locator in screen pixels; the outline inside it stays at its true size.
+ */
+export function thumb(place, side = 0) {
+  const path = el("path", { d: shapeD(place), style: `fill:var(--k-${place.kind})` });
+  if (!side) return el("svg", { class: "thumb", viewBox: fitBox(place), "aria-hidden": "true", focusable: "false" }, path);
+  const box = layoutOf(place).box;
+  const [cx, cy] = midpoint(box);
+  const ring =
+    spanOf(box) < SPECK * side
+      ? el("circle", { class: "locator", cx, cy, r: (RING * side).toFixed(2), style: `stroke:var(--k-${place.kind})` })
+      : null;
   return el(
     "svg",
-    { class: "thumb", viewBox: fitBox(place), "aria-hidden": "true", focusable: "false" },
-    el("path", { d: shapeD(place), style: `fill:var(--k-${place.kind})` }),
+    { class: "thumb", viewBox: `${cx - side / 2} ${cy - side / 2} ${side} ${side}`, "aria-hidden": "true", focusable: "false" },
+    path,
+    ring,
   );
 }
 
@@ -190,15 +229,50 @@ function tickPath(width, height, m) {
   return d;
 }
 
-function pickScale(pxPerMile) {
+function pickScale(pxPerMile, max = 150) {
   let best = NICE_MILES[0];
   for (const miles of NICE_MILES) {
-    if (miles * pxPerMile <= 150) best = miles;
+    if (miles * pxPerMile <= max) best = miles;
   }
   return best;
 }
 
 const fmtMiles = (miles) => (miles < 1 ? String(miles) : fmt(miles));
+
+// The plate's scale bar: a bracket with a midpoint tick, miles under it, km beside it in soft ink.
+function scaleBar(bx, by, pxPerMile, pal, sans, max = 150) {
+  const ink = pal.ink;
+  const miles = pickScale(pxPerMile, max);
+  const barW = miles * pxPerMile;
+  const km = miles * 1.609344;
+  return {
+    miles,
+    markup:
+      `<path d="M${bx} ${by - 6}V${by}H${n1(bx + barW)}V${by - 6}M${n1(bx + barW / 2)} ${by - 4}V${by}" style="fill:none;stroke:${ink};stroke-width:1.2"/>` +
+      `<text x="${bx}" y="${by + 12}" style="font:12px ${sans};fill:${ink}">0</text>` +
+      `<text x="${n1(bx + barW)}" y="${by + 12}" text-anchor="middle" style="font:12px ${sans};fill:${ink}">${fmtMiles(miles)} mi</text>` +
+      `<text x="${n1(bx + barW + 10)}" y="${by}" style="font:12px ${sans};fill:${pal["ink-soft"]}">${km >= 1 ? fmt(km) : fmt(km, 1)} km</text>`,
+    width: barW,
+  };
+}
+
+/** One scale bar for a grid of same-scale thumbs, each `thumbPx` wide on screen showing `side` units. */
+export function gridScaleBar(side, thumbPx) {
+  const bar = scaleBar(1, 9, (thumbPx / side) * PX_PER_MILE_PER_SCALE, livePalette, liveFonts.sans, 120);
+  const width = Math.ceil(bar.width + 70);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 26" width="${width}" height="26" role="img" aria-label="Scale bar, ${fmtMiles(bar.miles)} miles">${bar.markup}</svg>`;
+}
+
+/**
+ * Yellowstone, as a yardstick on single-place plates, when the two are close enough in size that
+ * both stay legible at one scale: between 1/40 and 40 times the area. Never on Yellowstone itself.
+ */
+export function yardstickFor(place) {
+  const yellowstone = getPlace("yellowstone");
+  if (!yellowstone || yellowstone === place || !(place.acres > 0)) return null;
+  const ratio = place.acres / yellowstone.acres;
+  return ratio >= 1 / 40 && ratio <= 40 ? yellowstone : null;
+}
 
 export function plateFrame({ width, height, pal, seed, m = 10 }) {
   const ink = pal.ink;
@@ -212,22 +286,41 @@ export function plateFrame({ width, height, pal, seed, m = 10 }) {
   );
 }
 
-export function plateSvg({ big, small = null, width, height, pal, fonts, seed = "", labels = true, title = "", fill = null }) {
+const REF_LABELS = ["Yellowstone, same scale", "Yellowstone"];
+const REF_LABEL_ROOM = 20;
+
+export function plateSvg({ big, small = null, ref = null, width, height, pal, fonts, seed = "", labels = true, title = "", fill = null }) {
   const id = `p${++plateCount}`;
   const m = 10;
-  const area = { x0: m + 20, y0: m + 20, x1: width - m - 20, y1: height - m - 42 };
+  // `ref` is a reference outline (Yellowstone) for single-place plates. It is drawn beside the
+  // place, never over it, at the same scale, as a thin dashed outline with no fill or shadow.
+  const yard = small ? null : ref;
+  const area = { x0: m + 20, y0: m + 20, x1: width - m - 20, y1: height - m - 42 - (yard ? REF_LABEL_ROOM : 0) };
   const shapes = small ? [big, small] : [big];
   const lay = new Map(shapes.map((p) => [p, layoutOf(p)]));
-  const box = shapes.reduce(
-    (acc, p) => {
-      const b = placedBox(lay.get(p));
-      return [Math.min(acc[0], b[0]), Math.min(acc[1], b[1]), Math.max(acc[2], b[2]), Math.max(acc[3], b[3])];
-    },
-    [Infinity, Infinity, -Infinity, -Infinity],
-  );
-  const bw = Math.max(box[2] - box[0], 1);
-  const bh = Math.max(box[3] - box[1], 1);
-  const s = Math.min((area.x1 - area.x0) / bw, (area.y1 - area.y0) / bh);
+  const union = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+  const fitScale = (b) => Math.min((area.x1 - area.x0) / Math.max(b[2] - b[0], 1), (area.y1 - area.y0) / Math.max(b[3] - b[1], 1));
+  let box = shapes.reduce((acc, p) => union(acc, placedBox(lay.get(p))), [Infinity, Infinity, -Infinity, -Infinity]);
+
+  // Put the reference to the right of the place or below it, whichever lets the pair draw larger.
+  // refAt is the shift applied to the reference's placed box; refSide records which way it went.
+  let refLay = null;
+  let refAt = [0, 0];
+  let refSide = "right";
+  if (yard) {
+    refLay = layoutOf(yard);
+    const a = box;
+    const b = placedBox(refLay);
+    const gap = 0.15 * Math.max(spanOf(a), spanOf(b));
+    const right = [a[2] + gap - b[0], (a[1] + a[3]) / 2 - (b[1] + b[3]) / 2];
+    const below = [(a[0] + a[2]) / 2 - (b[0] + b[2]) / 2, a[3] + gap - b[1]];
+    const shifted = ([x, y]) => [b[0] + x, b[1] + y, b[2] + x, b[3] + y];
+    const useBelow = fitScale(union(a, shifted(below))) > fitScale(union(a, shifted(right)));
+    refAt = useBelow ? below : right;
+    refSide = useBelow ? "below" : "right";
+    box = union(a, shifted(refAt));
+  }
+  const s = fitScale(box);
   const tx = (area.x0 + area.x1) / 2 - ((box[0] + box[2]) / 2) * s;
   const ty = (area.y0 + area.y1) / 2 - ((box[1] + box[3]) / 2) * s;
   const toPx = ([x, y]) => [tx + x * s, ty + y * s];
@@ -259,6 +352,16 @@ export function plateSvg({ big, small = null, width, height, pal, fonts, seed = 
       ) +
       `</g>`,
   );
+
+  if (yard) {
+    const [rx, ry] = [refLay.dx + refAt[0], refLay.dy + refAt[1]];
+    const dash = `${(5 / s).toFixed(3)} ${(3.5 / s).toFixed(3)}`;
+    parts.push(
+      group(
+        `<path data-ref="yellowstone" d="${refLay.d}" transform="translate(${rx.toFixed(1)} ${ry.toFixed(1)})" style="fill:none;stroke:${pal["ink-soft"]};stroke-width:${(1 / s).toFixed(4)};stroke-dasharray:${dash};stroke-linejoin:round"/>`,
+      ),
+    );
+  }
 
   let ringed = false;
   if (small) {
@@ -311,23 +414,32 @@ export function plateSvg({ big, small = null, width, height, pal, fonts, seed = 
     );
   };
 
+  if (yard) {
+    // Label under the reference. Beside the place it starts at the outline's left edge so it runs
+    // away from the place; below the place it is centered. Either way it stays inside the frame
+    // and clear of the north arrow in the bottom right corner. On a narrow plate where the full
+    // label would have to slide back over the place, it shortens to the name alone.
+    const rb = placedBox(refLay);
+    const [left] = toPx([rb[0] + refAt[0], rb[1] + refAt[1]]);
+    const [rightPx, bottom] = toPx([rb[2] + refAt[0], rb[3] + refAt[1]]);
+    const size = 14;
+    const limit = width - m - 40;
+    const startFor = (w) => (refSide === "right" ? left : (left + rightPx) / 2 - w / 2);
+    const widthOf = (text) => text.length * advance * (size / 19);
+    const text = REF_LABELS.find((t) => startFor(widthOf(t)) + widthOf(t) <= limit) ?? REF_LABELS[1];
+    const x = Math.max(Math.min(startFor(widthOf(text)), limit - widthOf(text)), m + 16);
+    const y = Math.min(bottom + 16, height - m - 46);
+    parts.push(
+      `<text x="${n1(x)}" y="${n1(y)}" style="font:${ital} ${size}px ${serif};fill:${pal["ink-soft"]};paint-order:stroke;stroke:${pal.paper};stroke-width:4px;stroke-linejoin:round">${text}</text>`,
+    );
+  }
+
   if (small) {
     parts.push(callout(1, big.name, edgePoint(big, "left"), "left"));
     parts.push(callout(2, small.name, edgePoint(small, "right"), "right", ringed));
   }
 
-  const pxPerMile = s * PX_PER_MILE_PER_SCALE;
-  const miles = pickScale(pxPerMile);
-  const barW = miles * pxPerMile;
-  const bx = m + 20;
-  const by = height - m - 20;
-  const km = miles * 1.609344;
-  parts.push(
-    `<path d="M${bx} ${by - 6}V${by}H${n1(bx + barW)}V${by - 6}M${n1(bx + barW / 2)} ${by - 4}V${by}" style="fill:none;stroke:${ink};stroke-width:1.2"/>` +
-      `<text x="${bx}" y="${by + 12}" style="font:12px ${sans};fill:${ink}">0</text>` +
-      `<text x="${n1(bx + barW)}" y="${by + 12}" text-anchor="middle" style="font:12px ${sans};fill:${ink}">${fmtMiles(miles)} mi</text>` +
-      `<text x="${n1(bx + barW + 10)}" y="${by}" style="font:12px ${sans};fill:${pal["ink-soft"]}">${km >= 1 ? fmt(km) : fmt(km, 1)} km</text>`,
-  );
+  parts.push(scaleBar(m + 20, height - m - 20, s * PX_PER_MILE_PER_SCALE, pal, sans).markup);
 
   const nx = width - m - 26;
   const ny = height - m - 40;
@@ -336,6 +448,8 @@ export function plateSvg({ big, small = null, width, height, pal, fonts, seed = 
       `<text x="${nx}" y="${ny + 22}" text-anchor="middle" style="font:${ital} 14px ${serif};fill:${ink}">N</text>`,
   );
 
-  const label = title || (small ? `${big.name} and ${small.name} drawn at the same scale` : `${big.name} outline`);
+  const label =
+    title ||
+    (small ? `${big.name} and ${small.name} drawn at the same scale` : yard ? `${big.name} outline, with Yellowstone's outline beside it at the same scale` : `${big.name} outline`);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(label)}">${parts.join("")}</svg>`;
 }

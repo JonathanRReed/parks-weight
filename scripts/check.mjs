@@ -19,6 +19,21 @@ const OUTLINE_ALLOW = {
   "wrangell-st-elias": "outline about 1.26 of the label, park polygon only",
 };
 
+// Monuments and recreation areas allowed past the tolerance. None are NPS units, so there is no NPS
+// boundary to redraw them from: the PAD-US outline and PAD-US acreage disagree. NPS units are drawn from
+// the NPS boundary by scripts/nps_unit.py, so they pass.
+const LAND_OUTLINE_ALLOW = {
+  "national-monument-ca-mojave-trails-national-monument": "BLM, 1.25",
+  "national-monument-ut-bears-ears-national-monument": "BLM, 1.30",
+  "national-monument-ca-berryessa-snow-mountain-national-monument": "BLM and Forest Service, 0.51",
+  "national-monument-ca-sand-to-snow-national-monument": "BLM and Forest Service, 0.78",
+  "national-monument-ut-jurassic-national-monument": "BLM, 0.79",
+  "national-monument-ca-saint-francis-dam-national-monument": "Forest Service, 0.70",
+  "national-monument-mt-pompeys-pillar-national-monument": "BLM, 3.01",
+  "national-monument-us-aleutian-islands-world-war-ii-national-monument-kiska-area-": "Fish and Wildlife Service, 0.53",
+  "national-monument-ak-aleutian-islands-world-war-ii-national-monument-atka-area-1": "Fish and Wildlife Service, 0.24",
+};
+
 const failures = [];
 function check(name, problems) {
   const list = problems.filter(Boolean);
@@ -133,7 +148,23 @@ for (const slug of Object.keys(OUTLINE_ALLOW)) {
 }
 check(`park outlines within ${OUTLINE_TOLERANCE * 100}% of label (allowed: ${allowed.join(", ") || "none"})`, outlineProblems);
 
-// 8. Inline scripts hash to a value the Content-Security-Policy allows.
+// 8. Each monument and recreation area outline matches its labeled acreage.
+const landOutlineProblems = [];
+const landAllowed = [];
+lands.forEach((m, i) => {
+  if (m.kind !== "national_monument" && m.kind !== "national_recreation") return;
+  const label = m.acres * ACRE_KM2;
+  const ratio = landShapes[i] ? outlineKm2(landShapes[i]) / label : 0;
+  if (Math.abs(ratio - 1) <= OUTLINE_TOLERANCE) return;
+  if (LAND_OUTLINE_ALLOW[m.slug]) landAllowed.push(m.slug);
+  else landOutlineProblems.push(`${m.slug}: outline is ${ratio.toFixed(2)} times the labeled ${m.acres} acres`);
+});
+for (const slug of Object.keys(LAND_OUTLINE_ALLOW)) {
+  if (!lands.some((m) => m.slug === slug)) landOutlineProblems.push(`allowlist names a missing row: ${slug}`);
+}
+check(`monument and recreation outlines within ${OUTLINE_TOLERANCE * 100}% of label (${landAllowed.length} allowed)`, landOutlineProblems);
+
+// 9. Inline scripts hash to a value the Content-Security-Policy allows.
 const headers = read("_headers");
 const allowedHashes = new Set([...headers.matchAll(/'(sha256-[A-Za-z0-9+/=]+)'/g)].map((m) => m[1]));
 const hashProblems = [];
@@ -149,7 +180,7 @@ for (const page of ["index.html", "404.html"]) {
 }
 check("inline scripts match the CSP hash in _headers", hashProblems);
 
-// 9. Every file the stage script copies exists.
+// 10. Every file the stage script copies exists.
 const stage = read("scripts/stage.sh");
 const staged = stage
   .split("\n")

@@ -76,9 +76,10 @@ It needs Node and nothing else, and it runs on every pull request and push to `m
 python3 rebuild_lands.py             # national forests, state forests, state parks
 python3 rebuild_lands.py --federal   # then add national monuments and NPS recreation areas
 python3 rebuild_lands.py --states    # state outlines for the US map
+python3 scripts/nps_unit.py          # redraw the NPS units listed in the script from NPS boundaries
 ```
 
-The plain run replaces `lands.json`, so run `--federal` after it. The script writes next to itself. `--federal` uses PAD-US, so it would undo the twelve NPS outlines listed below. Put them back after a rebuild, and run `node scripts/check.mjs`.
+The plain run replaces `lands.json`, so run `--federal` after it. The script writes next to itself. `--federal` takes its outlines from PAD-US, then runs `scripts/nps_unit.py`, so the NPS outlines survive a rebuild. You can also run that script on its own. It keeps each row's id, so saved places still resolve. `python3 scripts/nps_unit.py --show CODE` prints one unit's encoded shape. Chiricahua's park shape is `--show CHIR --eps 0.0005`. Run `node scripts/check.mjs` after any rebuild.
 
 ## Data and limits
 
@@ -86,7 +87,7 @@ National park acreage is gross area from the NPS acreage report for March 31, 20
 
 Visit counts are NPS recreation visits for 2025. Denali, Gates of the Arctic, Glacier Bay, Katmai, Lake Clark, Wrangell–St. Elias and Great Sand Dunes report one visit total for the park and preserve together, while their acreage is park only, so the place sheet skips visits per acre for them.
 
-Most monument and recreation area outlines come from PAD-US through `rebuild_lands.py`. Twelve of those were far smaller than the NPS unit and now use the NPS boundary and the NPS acreage report for September 30, 2026: Lake Mead, Bighorn Canyon, Organ Pipe Cactus, Santa Monica Mountains, El Malpais, Ross Lake, Apostle Islands, Gulf Islands, Lake Chelan, Pictured Rocks, Golden Gate and Sleeping Bear Dunes. Other NPS monuments and recreation areas can still be off from the NPS figure. Forest and state-park outlines use USFS administrative boundaries and USGS PAD-US. Small islands are omitted from rendered outlines. Marine national monuments and Buck Island Reef are left out, because PAD-US reports only their land area and the sizes would mislead. `og.png` is the social preview image.
+Monument and recreation area outlines start from PAD-US. For 80 NPS units, PAD-US was partial or too coarse, so `scripts/nps_unit.py` draws them from the NPS boundary instead. The script lists them. 75 are labeled with NPS gross acreage from the acreage report for September 30, 2026, which agrees with the boundary within 10%. For the other five, the acreage shown is the area of the NPS boundary as drawn, because the report gives a different figure: George Washington Birthplace 717.59 acres (report 654.19), Statue of Liberty 68.81 (58.38), Castle Clinton 1.27 (1.00), Lake Roosevelt 80,144.38 (100,390.31) and Missouri National Recreational River 68,413.20 (48,456.55). Monuments run by other agencies, such as BLM, keep PAD-US outlines and acreage, and for a few of them the two disagree. The check script names those. PAD-US also files some National Natural Landmarks as monuments. They aren't monuments, so the atlas leaves them out. Forest and state-park outlines use USFS administrative boundaries and USGS PAD-US. Small islands are omitted from rendered outlines. Marine national monuments and Buck Island Reef are left out, because PAD-US reports only their land area and the sizes would mislead. `og.png` is the social preview image. It is a 1200 × 630 screenshot of `scripts/og.html`, which draws the plate with the site's own code. Retake it if the default pair or the plate changes.
 
 A few park outlines don't match their acreage, because the NPS boundary file and the NPS acreage report disagree: Acadia is drawn at about 0.71 of its label, American Samoa at 1.35, Wrangell–St. Elias at 1.26 and Indiana Dunes at 1.21. Use the maps for comparison, not precise boundary work.
 

@@ -5,6 +5,7 @@
 `python3 rebuild_lands.py --states` writes compact state outlines for the U.S. map.
 `python3 rebuild_lands.py --federal` fetches national monuments and NPS recreation areas,
 seashores, and lakeshores, and merges them into the existing JSON without touching other kinds.
+It then runs scripts/nps_unit.py, which redraws the NPS units listed there from NPS boundaries.
 """
 from __future__ import annotations
 
@@ -438,6 +439,11 @@ def main_federal():
     for m, _ in pairs:
         counts[m["kind"]] += 1
     print("counts", dict(counts), "total", len(pairs))
+    # PAD-US outlines for many NPS units are partial. Redraw those from the NPS boundary service.
+    sys.path.insert(0, str(OUT / "scripts"))
+    import nps_unit
+
+    nps_unit.apply(OUT)
 
 
 def main():

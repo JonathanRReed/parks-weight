@@ -186,7 +186,7 @@
       <div id="mapStage" class="map-stage">
         <svg id="usMap" role="img" aria-label="Map of the United States with parks and forests marked"></svg>
         <div id="mapZoom" class="map-zoom"></div>
-        <div id="mapScale" class="map-scale"><i></i><span></span></div>
+        <div id="mapScale" class="map-scale"><i></i><span></span><small></small></div>
         <div id="mapPopover" class="map-popover" hidden></div>
       </div>
       <p id="mapStatus" class="status" role="status"></p>
@@ -196,7 +196,10 @@
       <h1 class="sr-only" id="guideTitle">Field guide</h1>
       <div id="passport" class="passport"></div>
       <div id="guideControls" class="tools"></div>
-      <p id="guideCount" class="status" role="status"></p>
+      <div class="guide-status">
+        <p id="guideCount" class="status" role="status"></p>
+        <div id="guideScale" class="guide-scale" hidden></div>
+      </div>
       <ul id="guideGrid" class="cards"></ul>
       <button type="button" class="btn center" id="guideMore" hidden></button>
     </section>

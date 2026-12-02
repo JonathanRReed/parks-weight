@@ -890,10 +890,19 @@ main {
   left: 18px;
   bottom: 16px;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px;
+  gap: 4px 8px;
+  max-width: calc(100% - 36px);
   font-size: 12px;
   pointer-events: none;
+}
+/* The Alaska note sits on its own line under the bar, haloed in paper so map lines don't cross it. */
+.map-scale small {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--ink-soft);
+  text-shadow: 0 0 2px var(--paper), 0 0 2px var(--paper), 0 0 4px var(--paper);
 }
 .map-scale i {
   width: var(--bar, 60px);
@@ -962,6 +971,20 @@ main {
   height: 100%;
   background: var(--kind);
 }
+.guide-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  min-height: 26px;
+  margin: 10px 0;
+}
+.guide-status .status {
+  margin: 0;
+}
+.guide-scale svg {
+  overflow: visible;
+}
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
@@ -1000,6 +1023,12 @@ main {
   overflow: visible;
 }
 .thumb path {
+  vector-effect: non-scaling-stroke;
+}
+/* Same scale: marks where an outline too small to see sits. Its color comes from the place's type. */
+.thumb .locator {
+  fill: none;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .card-name {

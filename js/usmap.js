@@ -1,6 +1,6 @@
 import { $, el, fmt, icon, areaText } from "./util.js";
 import { KINDS, allStates, placeLine, places, stateList } from "./data.js";
-import { KM_PER_UNIT, loadMapShapes, project } from "./geo.js";
+import { ALASKA_SCALE, KM_PER_UNIT, loadMapShapes, project } from "./geo.js";
 import { onChange, visited } from "./store.js";
 
 const CELL = 38;
@@ -180,14 +180,20 @@ export function initMap(ctx) {
     return g;
   }
 
+  // The bar is true for the lower 48 and Hawaii. Alaska is an inset drawn smaller, so the note says
+  // so, and when the state filter is Alaska the bar switches to Alaska's own scale.
   function renderScale(b) {
-    const milesPerUnit = (KM_PER_UNIT / 1.609344) * 1;
+    const forAlaska = mapState.state === "AK";
+    const milesPerUnit = KM_PER_UNIT / 1.609344 / (forAlaska ? ALASKA_SCALE : 1);
     const pxPerMile = 1 / (milesPerUnit * b.k);
     let miles = NICE_MILES[0];
     for (const m of NICE_MILES) if (m * pxPerMile <= 130) miles = m;
     const width = miles * pxPerMile;
     scaleBar.style.setProperty("--bar", `${width}px`);
     scaleBar.querySelector("span").textContent = `${fmt(miles)} mi`;
+    scaleBar.querySelector("small").textContent = forAlaska
+      ? "Scale for Alaska, which is drawn at about a third of the lower 48 scale."
+      : "Alaska is drawn at about a third of this scale.";
   }
 
   function render() {

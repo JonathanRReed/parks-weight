@@ -1,6 +1,6 @@
 import { $, el, fmt, icon, areaText, km2Of } from "./util.js";
 import { getPlace, kindPlural, kindTotal, placeLine, sizeNeighbors } from "./data.js";
-import { liveFonts, livePalette, plateSvg, scatterNote } from "./plate.js";
+import { liveFonts, livePalette, plateSvg, scatterNote, yardstickFor } from "./plate.js";
 import { onChange, saved, toggleSaved, toggleVisited, visited } from "./store.js";
 
 function facts(place) {
@@ -49,6 +49,7 @@ export function initPlace(ctx) {
     const figure = el("figure", { class: "plate plate-solo" });
     figure.innerHTML = plateSvg({
       big: p,
+      ref: yardstickFor(p),
       width,
       height,
       pal: livePalette,

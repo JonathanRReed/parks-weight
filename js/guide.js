@@ -1,6 +1,6 @@
 import { $, debounce, el, fmt, icon, areaText } from "./util.js";
 import { KINDS, allStates, kindTotal, landsLoaded, placeLine, places } from "./data.js";
-import { thumb } from "./plate.js";
+import { gridScaleBar, sameScale, thumb } from "./plate.js";
 import { onChange, saved, toggleSaved, toggleVisited, visited } from "./store.js";
 
 const PAGE = 48;
@@ -19,6 +19,11 @@ const SORTS = {
 };
 
 const filters = { kind: "all", status: "all", state: "", q: "", sort: "large", limit: PAGE };
+
+// "Same scale" lives in memory only, off on every visit. When on, `shared` holds the one scale
+// for the whole filtered list, so loading more cards never changes it.
+let sameScaleOn = false;
+let shared = null;
 
 function matches(p) {
   if (filters.kind !== "all" && p.kind !== filters.kind) return false;
@@ -39,6 +44,7 @@ export function initGuide(ctx) {
   const grid = $("#guideGrid");
   const count = $("#guideCount");
   const more = $("#guideMore");
+  const scaleHost = $("#guideScale");
 
   function renderPassport() {
     passport.replaceChildren(
@@ -115,6 +121,21 @@ export function initGuide(ctx) {
         el("div", { class: "chips", role: "group", "aria-label": "Status" }, ...STATUS.map((s) => chip(s.label, filters.status === s.id, () => ((filters.status = s.id), rerun())))),
         el("label", { class: "select" }, stateSelect),
         el("label", { class: "select" }, sortSelect),
+        el(
+          "button",
+          {
+            type: "button",
+            class: "chip",
+            "aria-pressed": String(sameScaleOn),
+            // Flip this button in place so keyboard focus stays on it.
+            onclick: (e) => {
+              sameScaleOn = !sameScaleOn;
+              e.currentTarget.setAttribute("aria-pressed", String(sameScaleOn));
+              renderList();
+            },
+          },
+          "Same scale",
+        ),
       ),
     );
     const focused = document.activeElement;
@@ -130,7 +151,7 @@ export function initGuide(ctx) {
       el(
         "button",
         { type: "button", class: "card-main", onclick: () => ctx.openPlace(p) },
-        el("span", { class: "card-plate" }, thumb(p)),
+        el("span", { class: "card-plate" }, thumb(p, shared?.side)),
         el("span", { class: "card-name" }, p.name),
         el("span", { class: "card-meta" }, placeLine(p)),
         el("span", { class: "card-acres" }, `${areaText(p.acres)} acres`),
@@ -147,9 +168,11 @@ export function initGuide(ctx) {
   function renderList() {
     const list = places.filter(matches).sort(SORTS[filters.sort].fn);
     const shown = list.slice(0, filters.limit);
+    shared = sameScaleOn && list.length ? sameScale(list) : null;
+    const specks = shared && list.length > 1 && shared.specks > list.length / 2 ? " Most are too small to see at this scale." : "";
     const note = landsLoaded() ? "" : " Still loading monuments, forests and state parks.";
     count.textContent = list.length
-      ? `${fmt(list.length)} ${list.length === 1 ? "place" : "places"}.${note}`
+      ? `${fmt(list.length)} ${list.length === 1 ? "place" : "places"}.${specks}${note}`
       : `Nothing matches.${note}`;
     if (!list.length) {
       const hint =
@@ -164,7 +187,17 @@ export function initGuide(ctx) {
     }
     more.hidden = list.length <= shown.length;
     more.textContent = `Show ${Math.min(PAGE, list.length - shown.length)} more`;
+    drawScale();
   }
+
+  // The grid's one scale bar, measured from a drawn thumb so it matches what is on screen.
+  function drawScale() {
+    const sample = shared && grid.querySelector(".thumb");
+    const px = sample ? sample.getBoundingClientRect().width : 0;
+    scaleHost.hidden = !px;
+    scaleHost.innerHTML = px ? gridScaleBar(shared.side, px) : "";
+  }
+  new ResizeObserver(drawScale).observe(grid);
 
   more.addEventListener("click", () => {
     filters.limit += PAGE;
