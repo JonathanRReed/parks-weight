@@ -22,7 +22,14 @@ function add(place) {
   kindTotals[place.kind] = (kindTotals[place.kind] || 0) + 1;
 }
 
-export const getPlace = (key) => (key ? byKey.get(key) || byKey.get(String(key).toLowerCase()) : undefined);
+// Old ids that still arrive from saved lists and shared links. Chiricahua became a national park in 2026.
+export const ID_ALIASES = { "national-monument-az-chiricahua-national-monument": "chiricahua" };
+
+export function getPlace(key) {
+  if (!key) return undefined;
+  const id = ID_ALIASES[key] ?? key;
+  return byKey.get(id) || byKey.get(String(id).toLowerCase());
+}
 export const kindTotal = (kind) => kindTotals[kind] || 0;
 
 async function json(url) {
@@ -47,6 +54,7 @@ function normalize(meta, kind, shape) {
     lon: typeof meta.lon === "number" ? meta.lon : null,
     year: meta.year || null,
     visitors: meta.visitors || 0,
+    visitsIncludePreserve: Boolean(meta.visitsIncludePreserve),
     rank: meta.rank,
     wiki: meta.wiki || "",
     description: kind === "national_park" ? cleanDescription(meta.description) : "",

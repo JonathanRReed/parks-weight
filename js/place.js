@@ -10,7 +10,7 @@ function facts(place) {
     ["Square km", areaText(km2Of(place))],
   ];
   if (place.states.length) rows.push(["Where", place.states.join(", ")]);
-  if (place.visitors) rows.push(["Visitors in 2025", fmt(place.visitors)]);
+  if (place.visitors) rows.push(["Recreation visits in 2025", fmt(place.visitors)]);
   if (place.year) rows.push(["Established", String(place.year)]);
   return rows;
 }
@@ -26,7 +26,10 @@ function notes(place) {
     const r = yellowstone.acres / place.acres;
     lines.push(r >= 1.05 ? `${fmt(r, 1)} of these fit in Yellowstone` : `Yellowstone fits in this ${fmt(1 / r, 1)} times`);
   }
-  if (place.visitors) lines.push(`${fmt(place.visitors / Math.max(place.acres, 1), 1)} visitors per acre in 2025`);
+  // Some NPS visit totals cover a park and its preserve while the acreage is park only.
+  if (place.visitors && place.acres > 0 && !place.visitsIncludePreserve) {
+    lines.push(`${fmt(place.visitors / place.acres, 1)} visits per acre in 2025`);
+  }
   if (place.year === 1872) lines.push("The first national park in the world");
   return lines;
 }
@@ -70,7 +73,9 @@ export function initPlace(ctx) {
         el("button", { type: "button", class: "btn primary", "aria-pressed": String(been), onclick: () => toggleVisited(p.id) }, icon("check"), been ? "Been here" : "Mark visited"),
         el("button", { type: "button", class: "btn", "aria-pressed": String(isSaved), onclick: () => toggleSaved(p.id) }, icon("bookmark"), isSaved ? "Saved" : "Save"),
         el("button", { type: "button", class: "btn", onclick: () => ctx.compareWith(p) }, "Compare size"),
-        p.wiki ? el("a", { class: "btn", href: p.wiki, target: "_blank", rel: "noreferrer" }, "Wikipedia") : null,
+        p.wiki
+          ? el("a", { class: "btn", href: p.wiki, target: "_blank", rel: "noreferrer" }, p.wiki.includes("Special:Search") ? "Search Wikipedia" : "Wikipedia")
+          : null,
       ),
     ];
     body.replaceChildren(...blocks.filter(Boolean));

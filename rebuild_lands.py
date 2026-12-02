@@ -402,6 +402,8 @@ def main_states():
 
 # PAD-US reports only the land part of these units, so their acreage would mislead a size comparison.
 MARINE = re.compile(r"marine national monument|buck island reef", re.I)
+# Became a national park on October 20, 2026, and lives in parks.json now. PAD-US may still list it as a monument.
+NOW_PARKS = re.compile(r"^chiricahua national monument$", re.I)
 
 
 def main_federal():
@@ -413,7 +415,7 @@ def main_federal():
         for feat in feats:
             a = feat.get("attributes") or {}
             u = feature_to_unit(feat, kind, a.get("Unit_Nm"), a.get("GIS_AcrsDb"), state_polys)
-            if u and not MARINE.search(u["name"]):
+            if u and not MARINE.search(u["name"]) and not NOW_PARKS.search(u["name"]):
                 units.append(u)
     units = merge_units(units)
     new_kinds = {k for k, _ in FEDERAL_JOBS}

@@ -348,6 +348,7 @@ main {
   min-height: 42px;
   padding: 8px 16px;
   border-radius: var(--radius);
+  color: var(--ink);
   font-weight: 600;
   text-decoration: none;
 }
@@ -804,9 +805,6 @@ main {
   font-size: 14px;
 }
 @media (max-width: 759px) {
-  .map-stage {
-    height: clamp(300px, 56dvh, 460px);
-  }
   .chips.scroll,
   #mapTools .chips,
   #mapTools .map-row,
@@ -832,6 +830,12 @@ main {
   background: var(--paper);
   border: 1px solid var(--ink);
   box-shadow: 6px 6px 0 var(--print);
+}
+/* Phones: after the base rule so it wins. */
+@media (max-width: 759px) {
+  .map-stage {
+    height: clamp(300px, 56dvh, 460px);
+  }
 }
 .map-stage::after {
   content: "";

@@ -1,5 +1,9 @@
 # Parks and Scale
 
+https://pw.jonathanrreed.com/
+
+![Yellowstone and Arches at the same scale](docs/compare.png)
+
 Put two U.S. parks, monuments, forests or state parks side by side at the same scale. Map the places you've been, browse the field guide, and print them as art.
 
 ## Run locally
@@ -17,7 +21,9 @@ Open `http://localhost:8000`. There is no package install or build step.
 - `index.html` and `style.css` hold the markup and all styling. Sandstone (light) and forest (dark) are two token sets at the top of `style.css`. `js/prefs.js` drives the Aa menu.
 - `js/` is plain ES modules. `main.js` boots the app and routes by URL hash. `data.js` loads and indexes places. `plate.js` draws the comparison plate and is shared by the compare view, place sheet and print art. `usmap.js` is the clustered US map, `guide.js` the field guide, `art.js` the posters.
 - `fonts/` holds the self-hosted Instrument Serif, Hanken Grotesk and OpenDyslexic files (OpenDyslexic's license sits beside it). Nothing loads from a third-party host.
-- `parks.json` and `shapes.json` hold the 63 national parks. `lands.json` and `land-shapes.json` hold monuments, recreation areas, national forests, state forests and state parks, and load after first paint. `us-states.json` holds state outlines for the map.
+- `parks.json` and `shapes.json` hold the 64 national parks. `lands.json` and `land-shapes.json` hold monuments, recreation areas, national forests, state forests and state parks, and load after first paint. `us-states.json` holds state outlines for the map.
+- `404.html` is the not-found page. Cloudflare Pages serves it with a 404 status for any unknown path. It reuses the inline script from `index.html` byte for byte, so the one hash in `_headers` covers both.
+- `scripts/check.mjs` checks the data and deploy inputs. See Checks below.
 
 ## Display settings
 
@@ -54,6 +60,14 @@ PY
 
 To test the headers locally, run `npx wrangler pages dev "$(scripts/stage.sh)"`.
 
+## Checks
+
+```bash
+node scripts/check.mjs
+```
+
+It needs Node and nothing else, and it runs on every pull request and push to `main` (`.github/workflows/check.yml`). It fails when a JSON file doesn't parse, `parks.json` and `shapes.json` name different parks, `lands.json` and `land-shapes.json` don't line up row for row, an id repeats, ranks within a kind don't follow acreage, a park description doesn't end on a full sentence, a park outline's area is more than 15% off its label, an inline script in `index.html` or `404.html` doesn't match the hash in `_headers`, or `scripts/stage.sh` copies a file that doesn't exist. A short allowlist at the top of the script names the parks whose outlines are known to disagree with their acreage.
+
 ## Rebuilding data
 
 `rebuild_lands.py` regenerates the land files from public boundary services.
@@ -64,10 +78,16 @@ python3 rebuild_lands.py --federal   # then add national monuments and NPS recre
 python3 rebuild_lands.py --states    # state outlines for the US map
 ```
 
-The plain run replaces `lands.json`, so run `--federal` after it. The script writes next to itself.
+The plain run replaces `lands.json`, so run `--federal` after it. The script writes next to itself. `--federal` uses PAD-US, so it would undo the twelve NPS outlines listed below. Put them back after a rebuild, and run `node scripts/check.mjs`.
 
 ## Data and limits
 
-National park acreage uses the 2023 NPS acreage report. Visitor counts are NPS recreation visits for 2025. Monument and recreation area outlines come from the NPS. Forest and state-park outlines use USFS administrative boundaries and USGS PAD-US. Small islands are omitted from rendered outlines. Marine national monuments and Buck Island Reef are left out, because PAD-US reports only their land area and the sizes would mislead. `og.png` is the social preview image. Use the maps for comparison, not precise boundary work.
+National park acreage is gross area from the NPS acreage report for March 31, 2023 (Listing of Acreage, column K). Everglades adds the park and Everglades Expansion rows, as the report says to. Chiricahua, a national park since October 20, 2026, uses 12,024.73 acres, the same in that report and the current one. New River Gorge is the one exception to park-only acreage: its outline is the whole park and preserve, so it uses the unit's 72,390.91 acres. Only about 7,021 acres are national park.
+
+Visit counts are NPS recreation visits for 2025. Denali, Gates of the Arctic, Glacier Bay, Katmai, Lake Clark, Wrangell–St. Elias and Great Sand Dunes report one visit total for the park and preserve together, while their acreage is park only, so the place sheet skips visits per acre for them.
+
+Most monument and recreation area outlines come from PAD-US through `rebuild_lands.py`. Twelve of those were far smaller than the NPS unit and now use the NPS boundary and the NPS acreage report for September 30, 2026: Lake Mead, Bighorn Canyon, Organ Pipe Cactus, Santa Monica Mountains, El Malpais, Ross Lake, Apostle Islands, Gulf Islands, Lake Chelan, Pictured Rocks, Golden Gate and Sleeping Bear Dunes. Other NPS monuments and recreation areas can still be off from the NPS figure. Forest and state-park outlines use USFS administrative boundaries and USGS PAD-US. Small islands are omitted from rendered outlines. Marine national monuments and Buck Island Reef are left out, because PAD-US reports only their land area and the sizes would mislead. `og.png` is the social preview image.
+
+A few park outlines don't match their acreage, because the NPS boundary file and the NPS acreage report disagree: Acadia is drawn at about 0.71 of its label, American Samoa at 1.35, Wrangell–St. Elias at 1.26 and Indiana Dunes at 1.21. Use the maps for comparison, not precise boundary work.
 
 Visited and saved places stay on the current device. This is not an official NPS, USFS, or USGS site.
