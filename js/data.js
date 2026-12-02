@@ -23,11 +23,13 @@ function add(place) {
 }
 
 // Old ids that still arrive from saved lists and shared links. Chiricahua became a national park in 2026.
-export const ID_ALIASES = { "national-monument-az-chiricahua-national-monument": "chiricahua" };
+// A Map, so keys like "constructor" never match, keyed in lowercase because getPlace ignores case.
+const ID_ALIASES = new Map([["national-monument-az-chiricahua-national-monument", "chiricahua"]]);
+export const aliasOf = (key) => ID_ALIASES.get(String(key).toLowerCase());
 
 export function getPlace(key) {
   if (!key) return undefined;
-  const id = ID_ALIASES[key] ?? key;
+  const id = aliasOf(key) ?? key;
   return byKey.get(id) || byKey.get(String(id).toLowerCase());
 }
 export const kindTotal = (kind) => kindTotals[kind] || 0;

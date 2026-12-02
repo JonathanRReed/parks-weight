@@ -138,7 +138,7 @@ DROP = {
 # boundary and labeled with the area of that drawn boundary, so the outline and the number agree.
 # The figures are the boundary as drawn over the NPS gross acres on 09/30/2026.
 NPS_DRAWN = {
-    "GEWA": "George Washington Birthplace National Monument",  # 1.12
+    "GEWA": "George Washington Birthplace National Monument",  # 1.10
     "STLI": "Statue of Liberty National Monument",  # 1.18
     "CACL": "Castle Clinton National Monument",  # 1.27
     "LARO": "Lake Roosevelt National Recreation Area",  # 0.78
@@ -148,11 +148,20 @@ NPS_DRAWN = {
 # State lists checked against NPS.
 STATES = {"Dinosaur National Monument": ["CO", "UT"]}
 
-# Rows PAD-US names wrongly, by id. Attu Island is one of the nine sites in Presidential Proclamation 8327
+# Rows PAD-US names wrongly or files under no state, by id. Attu Island, the Kiska Island occupation site
+# and the B-24D crash site on Atka Island are three of the nine sites in Presidential Proclamation 8327
 # (2008). Public Law 116-9 redesignated the Alaska sites as Aleutian Islands World War II National Monument.
 RENAME = {
     "national-monument-us-attu-battlefield-and-u-s-army-and-navy-airfields-national-h": (
         "Aleutian Islands World War II National Monument - Attu Island",
+        ["AK"],
+    ),
+    "national-monument-us-aleutian-islands-world-war-ii-national-monument-kiska-area-": (
+        "Aleutian Islands World War II National Monument - Kiska Area 4",
+        ["AK"],
+    ),
+    "national-monument-ak-aleutian-islands-world-war-ii-national-monument-atka-area-1": (
+        "Aleutian Islands World War II National Monument - Atka Area 1",
         ["AK"],
     ),
 }
@@ -279,9 +288,11 @@ def states_of(feature) -> list[str]:
     return [s for s in re.split(r"[^A-Z]+", feature["properties"]["STATE"] or "") if len(s) == 2]
 
 
-def apply(root: Path = ROOT) -> None:
-    meta = json.loads((root / "lands.json").read_text())
-    shapes = json.loads((root / "land-shapes.json").read_text())["lands"]
+def correct(meta: list, shapes: list) -> tuple[list, list]:
+    """Redraw the listed NPS units on lands rows held in memory and return the new (meta, shapes).
+
+    Writes nothing. Any failed fetch or missing row raises before the caller writes a file.
+    """
     pairs = [(m, s) for m, s in zip(meta, shapes) if m["slug"] not in DROP]
     by_name = {}
     for m, s in pairs:
@@ -300,7 +311,9 @@ def apply(root: Path = ROOT) -> None:
         if acres is None:  # label with the area of the boundary as drawn
             acres = round(path_km2(e["d"]) / ACRE_KM2, 2)
         states = states_of(feature)
-        m.update(acres=acres, km2=round(acres * ACRE_KM2, 2), states=states, lat=e["lat"], lon=e["lon"])
+        km2 = acres * ACRE_KM2
+        # Keep five decimals under 1 km², as encode() does, so sub-hectare units don't round to 0.
+        m.update(acres=acres, km2=round(km2, 2 if km2 >= 1 else 5), states=states, lat=e["lat"], lon=e["lon"])
         m["description"] = f"{KIND_META[m['kind']]} in {' and '.join(states)}. True-scale outline from official boundaries."
         s.update(km2=e["km2"], d=e["d"], bbox=e["bbox"], acres=acres, states=states)
         print(f"{code} {name}: {acres} acres, outline {e['km2']} km2 ({e['km2'] / (acres * ACRE_KM2):.3f} of label)")
@@ -330,9 +343,19 @@ def apply(root: Path = ROOT) -> None:
         for rank, (m, s) in enumerate(rows, 1):
             m["rank"] = s["rank"] = rank
     pairs.sort(key=lambda p: (p[0]["kind"], p[0]["rank"]))
-    (root / "lands.json").write_text(json.dumps([m for m, _ in pairs], separators=(",", ":")))
-    (root / "land-shapes.json").write_text(json.dumps({"lands": [s for _, s in pairs]}, separators=(",", ":")))
-    print(f"wrote {len(pairs)} lands")
+    return [m for m, _ in pairs], [s for _, s in pairs]
+
+
+def write_lands(root: Path, meta: list, shapes: list) -> None:
+    (root / "lands.json").write_text(json.dumps(meta, separators=(",", ":")))
+    (root / "land-shapes.json").write_text(json.dumps({"lands": shapes}, separators=(",", ":")))
+    print(f"wrote {len(meta)} lands")
+
+
+def apply(root: Path = ROOT) -> None:
+    meta = json.loads((root / "lands.json").read_text())
+    shapes = json.loads((root / "land-shapes.json").read_text())["lands"]
+    write_lands(root, *correct(meta, shapes))
 
 
 if __name__ == "__main__":

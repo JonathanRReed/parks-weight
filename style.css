@@ -885,24 +885,26 @@ main {
   display: grid;
   gap: 6px;
 }
+/* The bar and the Alaska note sit on a paper backing so state lines and the Aleutians never run
+   through the text. The bar keeps its old position; the backing's padding makes up the offset. */
 .map-scale {
   position: absolute;
-  left: 18px;
-  bottom: 16px;
+  left: 12px;
+  bottom: 10px;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 4px 8px;
-  max-width: calc(100% - 36px);
+  max-width: calc(100% - 24px);
+  padding: 6px;
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
   font-size: 12px;
   pointer-events: none;
 }
-/* The Alaska note sits on its own line under the bar, haloed in paper so map lines don't cross it. */
 .map-scale small {
   flex-basis: 100%;
   font-size: 12px;
   color: var(--ink-soft);
-  text-shadow: 0 0 2px var(--paper), 0 0 2px var(--paper), 0 0 4px var(--paper);
 }
 .map-scale i {
   width: var(--bar, 60px);

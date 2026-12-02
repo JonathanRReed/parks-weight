@@ -4,34 +4,51 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseRings, planLayout } from "../js/layout.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(join(root, file), "utf8");
 const ACRE_KM2 = 0.0040468564224;
 const OUTLINE_TOLERANCE = 0.15;
+// An allowlisted place fails when its ratio moves more than this from the value recorded below,
+// so it cannot quietly get worse (or get fixed and leave a stale entry).
+const ALLOW_DRIFT = 0.03;
 
 // Parks whose NPS boundary file and NPS acreage report disagree by more than the tolerance.
 // The outline is the NPS boundary in each case. Check again when either source changes.
+// Each entry is [drawn area / labeled area, why].
 const OUTLINE_ALLOW = {
-  acadia: "outline about 0.71 of the label",
-  "american-samoa": "outline about 1.35 of the label",
-  "indiana-dunes": "outline about 1.21 of the label",
-  "wrangell-st-elias": "outline about 1.26 of the label, park polygon only",
+  acadia: [0.71, "NPS boundary file smaller than the acreage report"],
+  "american-samoa": [1.35, "NPS boundary file larger than the acreage report"],
+  "indiana-dunes": [1.21, "NPS boundary file larger than the acreage report"],
+  "wrangell-st-elias": [1.26, "park polygon only"],
 };
 
 // Monuments and recreation areas allowed past the tolerance. None are NPS units, so there is no NPS
 // boundary to redraw them from: the PAD-US outline and PAD-US acreage disagree. NPS units are drawn from
 // the NPS boundary by scripts/nps_unit.py, so they pass.
 const LAND_OUTLINE_ALLOW = {
-  "national-monument-ca-mojave-trails-national-monument": "BLM, 1.25",
-  "national-monument-ut-bears-ears-national-monument": "BLM, 1.30",
-  "national-monument-ca-berryessa-snow-mountain-national-monument": "BLM and Forest Service, 0.51",
-  "national-monument-ca-sand-to-snow-national-monument": "BLM and Forest Service, 0.78",
-  "national-monument-ut-jurassic-national-monument": "BLM, 0.79",
-  "national-monument-ca-saint-francis-dam-national-monument": "Forest Service, 0.70",
-  "national-monument-mt-pompeys-pillar-national-monument": "BLM, 3.01",
-  "national-monument-us-aleutian-islands-world-war-ii-national-monument-kiska-area-": "Fish and Wildlife Service, 0.53",
-  "national-monument-ak-aleutian-islands-world-war-ii-national-monument-atka-area-1": "Fish and Wildlife Service, 0.24",
+  "national-monument-ca-mojave-trails-national-monument": [1.25, "BLM"],
+  "national-monument-ut-bears-ears-national-monument": [1.3, "BLM"],
+  "national-monument-ca-berryessa-snow-mountain-national-monument": [0.51, "BLM and Forest Service"],
+  "national-monument-ca-sand-to-snow-national-monument": [0.78, "BLM and Forest Service"],
+  "national-monument-ut-jurassic-national-monument": [0.79, "BLM"],
+  "national-monument-ca-saint-francis-dam-national-monument": [0.7, "Forest Service"],
+  "national-monument-mt-pompeys-pillar-national-monument": [3.01, "BLM"],
+  "national-monument-us-aleutian-islands-world-war-ii-national-monument-kiska-area-": [0.53, "Fish and Wildlife Service"],
+  "national-monument-ak-aleutian-islands-world-war-ii-national-monument-atka-area-1": [0.24, "Fish and Wildlife Service"],
+};
+
+// State parks and forests whose pieces sit more than STATE_GAP_KM apart are usually different places PAD-US
+// filed under one name; scripts/name_collisions.py splits them. These are one real system in one state.
+// Each entry is [largest gap between pieces in km, full span in km, what it is]. Keep in step with
+// EXCEPTIONS in scripts/name_collisions.py.
+const STATE_GAP_KM = 150;
+const STATE_GAP_ALLOW = {
+  "state-park-wi-ice-age-trail-nw": [179, 216, "Ice Age Trail segments"],
+  "state-park-mt-montana-fish-wildlife-and-parks": [263, 640, "agency holdings"],
+  "state-forest-nd-north-dakota-state-forest-service-land": [277, 277, "agency holdings"],
+  "state-park-sd-south-dakota-game-fish-and-parks-wildlife-division": [466, 557, "agency holdings"],
 };
 
 const failures = [];
@@ -117,7 +134,26 @@ check(
   parks.map((p) => !/[.!?]["”’)]?$/.test((p.description || "").trim()) && `${p.slug}: ...${(p.description || "").slice(-40)}`),
 );
 
-// 7. Each park's drawn outline matches its labeled area.
+// 7. Each park's km2 agrees with its acres, allowing for rounding.
+check(
+  "park km2 matches acres",
+  parks.map((p) => {
+    const fromAcres = p.acres * ACRE_KM2;
+    return typeof p.km2 === "number" && Math.abs(p.km2 - fromAcres) > Math.max(0.2, 0.01 * fromAcres) && `${p.slug}: km2 ${p.km2}, acres give ${fromAcres.toFixed(2)}`;
+  }),
+);
+
+// 8. Every place has an outline to draw: a path with at least one ring and a numeric bbox.
+// This runs before any allowlist is consulted, so an allowlisted place with no geometry still fails.
+const hasGeometry = (shape) =>
+  Boolean(shape && typeof shape.d === "string" && parseRings(shape.d).length && Array.isArray(shape.bbox) && shape.bbox.length === 4 && shape.bbox.every(Number.isFinite));
+check(`every place has an outline (${parkShapes.length + landShapes.length} shapes)`, [
+  ...parks.map((p) => !hasGeometry(parkShapes.find((s) => s.name === p.name)) && `${p.slug}: no outline`),
+  ...lands.map((m, i) => !hasGeometry(landShapes[i]) && `${m.slug}: no outline`),
+]);
+
+// 9 and 10. What the plates draw matches the labeled area. Far-flung places can be trimmed to their
+// largest cluster (js/layout.js, the same code the plates run), so measure the drawn part only.
 function outlineKm2(shape) {
   let units = 0;
   for (const chunk of shape.d.split("M")) {
@@ -132,55 +168,117 @@ function outlineKm2(shape) {
   const q = shape.q || 40;
   return (units * q * q) / 1e6;
 }
-const outlineProblems = [];
-const allowed = [];
-for (const p of parks) {
-  const shape = parkShapes.find((s) => s.name === p.name);
-  if (!shape) continue;
-  const label = p.km2 || p.acres * ACRE_KM2;
-  const ratio = outlineKm2(shape) / label;
-  if (Math.abs(ratio - 1) <= OUTLINE_TOLERANCE) continue;
-  if (OUTLINE_ALLOW[p.slug]) allowed.push(`${p.slug} ${ratio.toFixed(2)}`);
-  else outlineProblems.push(`${p.slug}: outline is ${ratio.toFixed(2)} times the labeled ${label} km²`);
-}
-for (const slug of Object.keys(OUTLINE_ALLOW)) {
-  if (!parks.some((p) => p.slug === slug)) outlineProblems.push(`allowlist names a missing park: ${slug}`);
-}
-check(`park outlines within ${OUTLINE_TOLERANCE * 100}% of label (allowed: ${allowed.join(", ") || "none"})`, outlineProblems);
+const drawnKm2 = (shape) => outlineKm2(shape) * planLayout(shape).kept;
 
-// 8. Each monument and recreation area outline matches its labeled acreage.
-const landOutlineProblems = [];
-const landAllowed = [];
-lands.forEach((m, i) => {
-  if (m.kind !== "national_monument" && m.kind !== "national_recreation") return;
-  const label = m.acres * ACRE_KM2;
-  const ratio = landShapes[i] ? outlineKm2(landShapes[i]) / label : 0;
-  if (Math.abs(ratio - 1) <= OUTLINE_TOLERANCE) return;
-  if (LAND_OUTLINE_ALLOW[m.slug]) landAllowed.push(m.slug);
-  else landOutlineProblems.push(`${m.slug}: outline is ${ratio.toFixed(2)} times the labeled ${m.acres} acres`);
-});
-for (const slug of Object.keys(LAND_OUTLINE_ALLOW)) {
-  if (!lands.some((m) => m.slug === slug)) landOutlineProblems.push(`allowlist names a missing row: ${slug}`);
-}
-check(`monument and recreation outlines within ${OUTLINE_TOLERANCE * 100}% of label (${landAllowed.length} allowed)`, landOutlineProblems);
-
-// 9. Inline scripts hash to a value the Content-Security-Policy allows.
-const headers = read("_headers");
-const allowedHashes = new Set([...headers.matchAll(/'(sha256-[A-Za-z0-9+/=]+)'/g)].map((m) => m[1]));
-const hashProblems = [];
-for (const page of ["index.html", "404.html"]) {
-  if (!existsSync(join(root, page))) {
-    if (page === "index.html") hashProblems.push("index.html is missing");
-    continue;
+function outlineCheck(rows, allow, what) {
+  const problems = [];
+  const allowed = [];
+  for (const { slug, shape, label } of rows) {
+    if (!hasGeometry(shape)) {
+      problems.push(`${slug}: no outline to measure`);
+      continue;
+    }
+    const layout = planLayout(shape);
+    const ratio = drawnKm2(shape) / label;
+    const trimmed = layout.scattered ? `, trimmed to ${Math.round(layout.kept * 100)}% of its outline` : "";
+    if (allow[slug]) {
+      const [recorded] = allow[slug];
+      if (Math.abs(ratio - recorded) > ALLOW_DRIFT) problems.push(`${slug}: drawn ${ratio.toFixed(2)} times the label, allowlist records ${recorded}${trimmed}`);
+      else allowed.push(`${slug} ${ratio.toFixed(2)}`);
+    } else if (Math.abs(ratio - 1) > OUTLINE_TOLERANCE) {
+      problems.push(`${slug}: drawn ${ratio.toFixed(2)} times the labeled ${label.toFixed(2)} km²${trimmed}`);
+    }
   }
-  for (const [, body] of read(page).matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+  for (const slug of Object.keys(allow)) {
+    if (!rows.some((r) => r.slug === slug)) problems.push(`allowlist names a missing ${what}: ${slug}`);
+  }
+  return { problems, allowed };
+}
+
+const parkResult = outlineCheck(
+  parks.map((p) => ({ slug: p.slug, shape: parkShapes.find((s) => s.name === p.name), label: p.km2 || p.acres * ACRE_KM2 })),
+  OUTLINE_ALLOW,
+  "park",
+);
+check(`park drawings within ${OUTLINE_TOLERANCE * 100}% of label (allowed: ${parkResult.allowed.join(", ") || "none"})`, parkResult.problems);
+
+const landResult = outlineCheck(
+  lands
+    .map((m, i) => ({ slug: m.slug, kind: m.kind, shape: landShapes[i], label: m.acres * ACRE_KM2 }))
+    .filter((r) => r.kind === "national_monument" || r.kind === "national_recreation"),
+  LAND_OUTLINE_ALLOW,
+  "row",
+);
+check(`monument and recreation drawings within ${OUTLINE_TOLERANCE * 100}% of label (${landResult.allowed.length} allowed)`, landResult.problems);
+
+// 11. No state park or state forest has pieces more than STATE_GAP_KM apart: the largest gap in a minimum
+// spanning tree over the pieces' bounding boxes, the same measure scripts/name_collisions.py uses.
+function largestGapKm(shape) {
+  const q = shape.q || 40;
+  const boxes = parseRings(shape.d).map((r) => r.bbox);
+  const gap = (a, b) => Math.hypot(Math.max(0, Math.max(a[0], b[0]) - Math.min(a[2], b[2])), Math.max(0, Math.max(a[1], b[1]) - Math.min(a[3], b[3]))) * (q / 1000);
+  const joined = boxes.map((_, i) => i === 0);
+  const best = boxes.map((b) => gap(boxes[0], b));
+  let largest = 0;
+  for (let n = 1; n < boxes.length; n++) {
+    let next = -1;
+    for (let i = 0; i < boxes.length; i++) if (!joined[i] && (next < 0 || best[i] < best[next])) next = i;
+    joined[next] = true;
+    largest = Math.max(largest, best[next]);
+    for (let i = 0; i < boxes.length; i++) if (!joined[i]) best[i] = Math.min(best[i], gap(boxes[next], boxes[i]));
+  }
+  return largest;
+}
+const gapProblems = [];
+lands.forEach((m, i) => {
+  if ((m.kind !== "state_park" && m.kind !== "state_forest") || !hasGeometry(landShapes[i])) return;
+  const gapKm = largestGapKm(landShapes[i]);
+  const allow = STATE_GAP_ALLOW[m.slug];
+  if (allow) {
+    if (Math.abs(gapKm - allow[0]) > 5) gapProblems.push(`${m.slug}: largest gap ${gapKm.toFixed(0)} km, allowlist records ${allow[0]}`);
+  } else if (gapKm > STATE_GAP_KM) {
+    gapProblems.push(`${m.slug}: pieces ${gapKm.toFixed(0)} km apart, likely different places under one name (run scripts/name_collisions.py)`);
+  }
+});
+for (const slug of Object.keys(STATE_GAP_ALLOW)) {
+  if (!lands.some((m) => m.slug === slug)) gapProblems.push(`allowlist names a missing row: ${slug}`);
+}
+check(`state parks and forests have no pieces over ${STATE_GAP_KM} km apart (${Object.keys(STATE_GAP_ALLOW).length} allowed)`, gapProblems);
+
+// 12. Every executable inline script hashes to a value the script-src directive allows. A script
+// with no type, a JavaScript type, "module" or "importmap" runs under script-src; data blocks such as
+// application/ld+json do not. Scripts with a src are external and covered by 'self'.
+const hashProblems = [];
+const scriptSrc = read("_headers")
+  .split("\n")
+  .filter((line) => /^\s*Content-Security-Policy\s*:/i.test(line))
+  .flatMap((line) => line.slice(line.indexOf(":") + 1).split(";"))
+  .map((d) => d.trim())
+  .find((d) => /^script-src\s/i.test(d));
+if (!scriptSrc) hashProblems.push("_headers has no script-src directive");
+const allowedHashes = new Set([...(scriptSrc || "").matchAll(/'(sha256-[A-Za-z0-9+/=]+)'/g)].map((m) => m[1]));
+const executable = (attrs) => {
+  const type = (attrs.match(/\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i) || []).slice(1).find((v) => v !== undefined);
+  if (type === undefined) return true;
+  const t = type.trim().toLowerCase();
+  return t === "" || t === "module" || t === "importmap" || /^(text|application)\/(x-)?(java|ecma|j|live)script/.test(t);
+};
+if (!existsSync(join(root, "index.html"))) hashProblems.push("index.html is missing");
+for (const page of readdirSync(root).filter((f) => f.endsWith(".html"))) {
+  const html = read(page);
+  const tags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
+  // If a tag opens that the pattern above can't read, the check would pass it unseen.
+  const opened = (html.match(/<script\b/gi) || []).length;
+  if (opened !== tags.length) hashProblems.push(`${page}: ${opened} script tags open but ${tags.length} could be read`);
+  for (const [, attrs, body] of tags) {
+    if (/\bsrc\s*=/i.test(attrs) || !executable(attrs)) continue;
     const hash = `sha256-${createHash("sha256").update(body, "utf8").digest("base64")}`;
-    if (!allowedHashes.has(hash)) hashProblems.push(`${page}: inline script ${hash} is not in _headers`);
+    if (!allowedHashes.has(hash)) hashProblems.push(`${page}: inline script${attrs.trim() ? ` (${attrs.trim()})` : ""} ${hash} is not in _headers`);
   }
 }
 check("inline scripts match the CSP hash in _headers", hashProblems);
 
-// 10. Every file the stage script copies exists.
+// 13. Every file the stage script copies exists.
 const stage = read("scripts/stage.sh");
 const staged = stage
   .split("\n")

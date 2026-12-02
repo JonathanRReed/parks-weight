@@ -1,5 +1,6 @@
 import { KINDS, getPlace } from "./data.js";
 import { el, esc, fmt } from "./util.js";
+import { midpoint, planLayout } from "./layout.js";
 
 const KM_PER_UNIT = 0.04;
 const PX_PER_MILE_PER_SCALE = (1 / KM_PER_UNIT) * 1.609344;
@@ -35,66 +36,17 @@ export function readPalette(theme) {
   return pal;
 }
 
-const SCATTER_RATIO = 10;
-const SCATTER_REACH = 5;
 const layouts = new WeakMap();
 
-function parseRings(d) {
-  const rings = [];
-  for (const chunk of d.split("M")) {
-    const nums = chunk.match(/-?\d+(?:\.\d+)?/g);
-    if (!nums || nums.length < 6) continue;
-    const bbox = [Infinity, Infinity, -Infinity, -Infinity];
-    let twice = 0;
-    for (let i = 0; i + 1 < nums.length; i += 2) {
-      const x = +nums[i];
-      const y = +nums[i + 1];
-      const j = (i + 2) % nums.length;
-      twice += x * +nums[j + 1] - +nums[j] * y;
-      bbox[0] = Math.min(bbox[0], x);
-      bbox[1] = Math.min(bbox[1], y);
-      bbox[2] = Math.max(bbox[2], x);
-      bbox[3] = Math.max(bbox[3], y);
-    }
-    rings.push({ d: `M${chunk}`, area: Math.abs(twice) / 2, bbox });
-  }
-  return rings;
-}
-
-const midpoint = (b) => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-
-/**
- * Places made of far-flung pieces (the California coastal rocks, for one) would shrink the
- * whole plate to dots. Frame the largest cluster instead and re-center it on the plate origin.
- */
+// The keep-or-trim rule for far-flung places lives in layout.js, so scripts/check.mjs can test
+// exactly what the plates draw.
 function layoutOf(place) {
   const { shape } = place;
   let hit = layouts.get(shape);
-  if (hit) return hit;
-  hit = { d: shape.d, box: shape.bbox, dx: 0, dy: 0, scattered: false, span: 0 };
-  if (shape.d.indexOf("M", 1) > 0) {
-    const rings = parseRings(shape.d);
-    const total = rings.reduce((sum, r) => sum + r.area, 0);
-    const span = Math.max(shape.bbox[2] - shape.bbox[0], shape.bbox[3] - shape.bbox[1]);
-    if (rings.length > 1 && total > 0 && span > SCATTER_RATIO * Math.sqrt(total)) {
-      rings.sort((a, b) => b.area - a.area);
-      const [lx, ly] = midpoint(rings[0].bbox);
-      const reach = SCATTER_REACH * Math.sqrt(total);
-      const kept = rings.filter((r) => {
-        const [x, y] = midpoint(r.bbox);
-        return Math.hypot(x - lx, y - ly) <= reach;
-      });
-      if (kept.length < rings.length) {
-        const box = kept.reduce(
-          (acc, r) => [Math.min(acc[0], r.bbox[0]), Math.min(acc[1], r.bbox[1]), Math.max(acc[2], r.bbox[2]), Math.max(acc[3], r.bbox[3])],
-          [Infinity, Infinity, -Infinity, -Infinity],
-        );
-        const [cx, cy] = midpoint(box);
-        hit = { d: kept.map((r) => r.d).join(""), box, dx: -cx, dy: -cy, scattered: true, span };
-      }
-    }
+  if (!hit) {
+    hit = planLayout(shape);
+    layouts.set(shape, hit);
   }
-  layouts.set(shape, hit);
   return hit;
 }
 
@@ -104,9 +56,11 @@ export const shapeD = (place) => layoutOf(place).d;
 
 export function scatterNote(place) {
   const l = layoutOf(place);
-  if (!l.scattered) return "";
+  if (!l.scattered && !l.spread) return "";
   const miles = Math.max(1, Math.round((l.span * KM_PER_UNIT) / 1.609344));
-  return `${place.name} is made of pieces spread over about ${fmt(miles)} miles, so the plate draws only its largest cluster.`;
+  return l.scattered
+    ? `${place.name} is made of pieces spread over about ${fmt(miles)} miles, so the plate draws only its largest cluster.`
+    : `${place.name} is made of pieces spread over about ${fmt(miles)} miles. The plate draws every piece at true size.`;
 }
 
 export function fitBox(place, pad = 1.18) {
@@ -229,29 +183,35 @@ function tickPath(width, height, m) {
   return d;
 }
 
-function pickScale(pxPerMile, max = 150) {
-  let best = NICE_MILES[0];
-  for (const miles of NICE_MILES) {
-    if (miles * pxPerMile <= max) best = miles;
-  }
-  return best;
-}
-
+const NICE_FEET = [1, 2, 5, 10, 20, 50, 100, 200];
 const fmtMiles = (miles) => (miles < 1 ? String(miles) : fmt(miles));
 
-// The plate's scale bar: a bracket with a midpoint tick, miles under it, km beside it in soft ink.
+// The longest round step that fits in `max` px. Miles (with km) down to 0.05 mile. Places under
+// an acre or so need less than that, so the bar steps down to feet (with meters).
+function pickStep(pxPerMile, max) {
+  if (NICE_MILES[0] * pxPerMile <= max) {
+    const miles = NICE_MILES.reduce((best, m) => (m * pxPerMile <= max ? m : best), NICE_MILES[0]);
+    const km = miles * 1.609344;
+    return { px: miles * pxPerMile, main: `${fmtMiles(miles)} mi`, soft: `${km >= 1 ? fmt(km) : fmt(km, 1)} km`, spoken: `${fmtMiles(miles)} ${miles === 1 ? "mile" : "miles"}` };
+  }
+  const pxPerFoot = pxPerMile / 5280;
+  const feet = NICE_FEET.reduce((best, f) => (f * pxPerFoot <= max ? f : best), NICE_FEET[0]);
+  const meters = feet * 0.3048;
+  return { px: feet * pxPerFoot, main: `${feet} ft`, soft: `${fmt(meters, meters < 10 ? 1 : 0)} m`, spoken: `${feet} ${feet === 1 ? "foot" : "feet"}` };
+}
+
+// The plate's scale bar: a bracket with a midpoint tick, the step under it, metric beside it in soft ink.
 function scaleBar(bx, by, pxPerMile, pal, sans, max = 150) {
   const ink = pal.ink;
-  const miles = pickScale(pxPerMile, max);
-  const barW = miles * pxPerMile;
-  const km = miles * 1.609344;
+  const step = pickStep(pxPerMile, max);
+  const barW = step.px;
   return {
-    miles,
+    spoken: step.spoken,
     markup:
       `<path d="M${bx} ${by - 6}V${by}H${n1(bx + barW)}V${by - 6}M${n1(bx + barW / 2)} ${by - 4}V${by}" style="fill:none;stroke:${ink};stroke-width:1.2"/>` +
       `<text x="${bx}" y="${by + 12}" style="font:12px ${sans};fill:${ink}">0</text>` +
-      `<text x="${n1(bx + barW)}" y="${by + 12}" text-anchor="middle" style="font:12px ${sans};fill:${ink}">${fmtMiles(miles)} mi</text>` +
-      `<text x="${n1(bx + barW + 10)}" y="${by}" style="font:12px ${sans};fill:${pal["ink-soft"]}">${km >= 1 ? fmt(km) : fmt(km, 1)} km</text>`,
+      `<text x="${n1(bx + barW)}" y="${by + 12}" text-anchor="middle" style="font:12px ${sans};fill:${ink}">${step.main}</text>` +
+      `<text x="${n1(bx + barW + 10)}" y="${by}" style="font:12px ${sans};fill:${pal["ink-soft"]}">${step.soft}</text>`,
     width: barW,
   };
 }
@@ -260,7 +220,7 @@ function scaleBar(bx, by, pxPerMile, pal, sans, max = 150) {
 export function gridScaleBar(side, thumbPx) {
   const bar = scaleBar(1, 9, (thumbPx / side) * PX_PER_MILE_PER_SCALE, livePalette, liveFonts.sans, 120);
   const width = Math.ceil(bar.width + 70);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 26" width="${width}" height="26" role="img" aria-label="Scale bar, ${fmtMiles(bar.miles)} miles">${bar.markup}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 26" width="${width}" height="26" role="img" aria-label="Scale bar, ${bar.spoken}">${bar.markup}</svg>`;
 }
 
 /**

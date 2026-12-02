@@ -1,4 +1,4 @@
-import { ID_ALIASES } from "./data.js";
+import { aliasOf } from "./data.js";
 
 const VISITED_KEY = "pas-visited";
 const SAVED_KEY = "pas-saved";
@@ -8,9 +8,9 @@ const HINT_KEY = "pas-hint-seen";
 function load(key) {
   try {
     const ids = [...JSON.parse(localStorage.getItem(key) || "[]")];
-    const set = new Set(ids.map((id) => ID_ALIASES[id] ?? id));
+    const set = new Set(ids.map((id) => aliasOf(id) ?? id));
     // Rewrite old ids once so the stored list matches the current data.
-    if (ids.some((id) => id in ID_ALIASES)) persist(key, set);
+    if (ids.some((id) => aliasOf(id) !== undefined)) persist(key, set);
     return set;
   } catch {
     return new Set();

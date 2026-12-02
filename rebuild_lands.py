@@ -5,7 +5,9 @@
 `python3 rebuild_lands.py --states` writes compact state outlines for the U.S. map.
 `python3 rebuild_lands.py --federal` fetches national monuments and NPS recreation areas,
 seashores, and lakeshores, and merges them into the existing JSON without touching other kinds.
-It then runs scripts/nps_unit.py, which redraws the NPS units listed there from NPS boundaries.
+It redraws the NPS units listed in scripts/nps_unit.py from NPS boundaries on the rows in memory,
+then writes both files once, so a failed fetch leaves the files on disk as they were.
+Both runs split same-named state parks and forests (scripts/name_collisions.py) before writing.
 """
 from __future__ import annotations
 
@@ -342,6 +344,7 @@ def feature_to_unit(feat, kind, name, acres, state_polys):
     d, bbox, area_m2 = shaped
     acres = float(acres or 0) or area_m2 / 4046.8564224
     km2 = acres * 0.0040468564224
+    shape_km2 = area_m2 / 1_000_000
     st = lookup_state(lon0, lat0, state_polys)
     return {
         "name": name,
@@ -349,14 +352,14 @@ def feature_to_unit(feat, kind, name, acres, state_polys):
         "kind": kind,
         "states": [st] if st else [],
         "acres": round(acres, 2),
-        "km2": round(km2, 2),
+        "km2": round(km2, 2 if km2 >= 1 else 5),
         "lat": round(lat0, 4),
         "lon": round(lon0, 4),
         "year": None,
         "visitors": 0,
         "description": f"{KIND_META[kind]} in {st or 'the U.S.'}. True-scale outline from official boundaries.",
         "wiki": "https://en.wikipedia.org/wiki/Special:Search?search=" + urllib.parse.quote(name),
-        "shape": {"name": name, "kind": kind, "km2": round(area_m2 / 1_000_000, 2), "d": d, "q": 40, "bbox": bbox, "slug": slugify(kind, name, st or "us"), "acres": round(acres, 2)},
+        "shape": {"name": name, "kind": kind, "km2": round(shape_km2, 2 if shape_km2 >= 1 else 5), "d": d, "q": 40, "bbox": bbox, "slug": slugify(kind, name, st or "us"), "acres": round(acres, 2)},
     }
 
 
@@ -375,7 +378,8 @@ def merge_units(units):
         acres = sum(x["acres"] for x in items)
         # keep the largest silhouette; summed acres for rank
         base["acres"] = round(acres, 2)
-        base["km2"] = round(acres * 0.0040468564224, 2)
+        km2 = acres * 0.0040468564224
+        base["km2"] = round(km2, 2 if km2 >= 1 else 5)
         base["shape"]["acres"] = base["acres"]
         out.append(base)
     return out
@@ -407,6 +411,16 @@ MARINE = re.compile(r"marine national monument|buck island reef", re.I)
 NOW_PARKS = re.compile(r"^chiricahua national monument$", re.I)
 
 
+def fix_collisions(meta, shapes):
+    sys.path.insert(0, str(OUT / "scripts"))
+    import name_collisions
+
+    meta, shapes, notes = name_collisions.fix(meta, shapes, name_collisions.load_states(OUT))
+    for line in notes:
+        print("  collision", line)
+    return meta, shapes
+
+
 def main_federal():
     state_polys = load_states()
     units = []
@@ -433,17 +447,18 @@ def main_federal():
         pairs.append((u, sh))
     pairs.sort(key=lambda ms: (ms[0]["kind"], ms[0]["rank"]))
 
-    (OUT / "lands.json").write_text(json.dumps([m for m, _ in pairs], separators=(",", ":")))
-    (OUT / "land-shapes.json").write_text(json.dumps({"lands": [s for _, s in pairs]}, separators=(",", ":")))
-    counts = defaultdict(int)
-    for m, _ in pairs:
-        counts[m["kind"]] += 1
-    print("counts", dict(counts), "total", len(pairs))
-    # PAD-US outlines for many NPS units are partial. Redraw those from the NPS boundary service.
+    # PAD-US outlines for many NPS units are partial. Redraw those from the NPS boundary service on
+    # the rows in memory, then write both files once. A failed fetch raises before anything is written.
     sys.path.insert(0, str(OUT / "scripts"))
     import nps_unit
 
-    nps_unit.apply(OUT)
+    meta, shapes = nps_unit.correct([m for m, _ in pairs], [s for _, s in pairs])
+    meta, shapes = fix_collisions(meta, shapes)
+    counts = defaultdict(int)
+    for m in meta:
+        counts[m["kind"]] += 1
+    print("counts", dict(counts), "total", len(meta))
+    nps_unit.write_lands(OUT, meta, shapes)
 
 
 def main():
@@ -498,6 +513,9 @@ def main():
         sh["slug"] = u["slug"]
         shapes.append(sh)
         meta.append(u)
+    # PAD-US files some same-named state parks and forests as one record. Split them on the rows in
+    # memory, before anything is written, so a rebuild never brings the collisions back.
+    meta, shapes = fix_collisions(meta, shapes)
 
     counts = defaultdict(int)
     for u in meta:

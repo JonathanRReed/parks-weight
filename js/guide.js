@@ -62,8 +62,9 @@ export function initGuide(ctx) {
     );
   }
 
-  function chip(label, pressed, onclick) {
-    return el("button", { type: "button", class: "chip", "aria-pressed": String(pressed), onclick }, label);
+  // `key` names the control so focus can move to its replacement when the controls are rebuilt.
+  function chip(label, pressed, onclick, key) {
+    return el("button", { type: "button", class: "chip", "aria-pressed": String(pressed), "data-focus": key, onclick }, label);
   }
 
   function renderControls() {
@@ -76,6 +77,7 @@ export function initGuide(ctx) {
       "select",
       {
         "aria-label": "State",
+        "data-focus": "state",
         onchange: (e) => {
           filters.state = e.target.value;
           rerun();
@@ -88,6 +90,7 @@ export function initGuide(ctx) {
       "select",
       {
         "aria-label": "Sort",
+        "data-focus": "sort",
         onchange: (e) => {
           filters.sort = e.target.value;
           rerun();
@@ -99,6 +102,7 @@ export function initGuide(ctx) {
       type: "search",
       placeholder: "Search by name or state",
       "aria-label": "Search places",
+      "data-focus": "search",
       value: filters.q,
       autocomplete: "off",
       oninput: debounce((e) => {
@@ -107,18 +111,22 @@ export function initGuide(ctx) {
         renderList();
       }, 120),
     });
+    // Rebuilding detaches the focused control (a chip pressed from the keyboard, or anything when the
+    // land data arrives), so note which one it was first and focus its replacement after.
+    const active = document.activeElement;
+    const hadFocus = active && controls.contains(active) ? active.dataset.focus : null;
     controls.replaceChildren(
       el("label", { class: "search" }, icon("search"), search),
       el(
         "div",
         { class: "chips", role: "group", "aria-label": "Type" },
-        chip("All types", filters.kind === "all", () => ((filters.kind = "all"), rerun())),
-        ...KINDS.map((k) => chip(k.label, filters.kind === k.id, () => ((filters.kind = k.id), rerun()))),
+        chip("All types", filters.kind === "all", () => ((filters.kind = "all"), rerun()), "kind:all"),
+        ...KINDS.map((k) => chip(k.label, filters.kind === k.id, () => ((filters.kind = k.id), rerun()), `kind:${k.id}`)),
       ),
       el(
         "div",
         { class: "map-row" },
-        el("div", { class: "chips", role: "group", "aria-label": "Status" }, ...STATUS.map((s) => chip(s.label, filters.status === s.id, () => ((filters.status = s.id), rerun())))),
+        el("div", { class: "chips", role: "group", "aria-label": "Status" }, ...STATUS.map((s) => chip(s.label, filters.status === s.id, () => ((filters.status = s.id), rerun()), `status:${s.id}`))),
         el("label", { class: "select" }, stateSelect),
         el("label", { class: "select" }, sortSelect),
         el(
@@ -127,6 +135,7 @@ export function initGuide(ctx) {
             type: "button",
             class: "chip",
             "aria-pressed": String(sameScaleOn),
+            "data-focus": "same-scale",
             // Flip this button in place so keyboard focus stays on it.
             onclick: (e) => {
               sameScaleOn = !sameScaleOn;
@@ -138,8 +147,11 @@ export function initGuide(ctx) {
         ),
       ),
     );
-    const focused = document.activeElement;
-    if (focused?.matches?.('input[type="search"]')) search.focus();
+    const next = hadFocus && controls.querySelector(`[data-focus="${hadFocus}"]`);
+    if (next) {
+      next.focus({ preventScroll: true });
+      if (next === search) search.setSelectionRange(search.value.length, search.value.length);
+    }
   }
 
   function card(p) {
