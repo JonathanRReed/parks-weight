@@ -1,6 +1,6 @@
 import { KINDS, getPlace } from "./data.js";
 import { el, esc, fmt } from "./util.js";
-import { isOfficial, midpoint, planLayout } from "./layout.js";
+import { layoutFor, midpoint } from "./layout.js";
 
 const KM_PER_UNIT = 0.04;
 const PX_PER_MILE_PER_SCALE = (1 / KM_PER_UNIT) * 1.609344;
@@ -44,8 +44,8 @@ function layoutOf(place) {
   const { shape } = place;
   let hit = layouts.get(shape);
   if (!hit) {
-    // The label decides which pieces are drawn; see planLayout. km2 when the data has it, else acres.
-    hit = planLayout(shape, place.km2 || place.acres / 247.105, { official: isOfficial(place.kind) });
+    // The label decides which pieces are drawn; see planLayout.
+    hit = layoutFor(shape, place);
     layouts.set(shape, hit);
   }
   return hit;

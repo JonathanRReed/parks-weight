@@ -83,3 +83,9 @@ export function planLayout(shape, labelKm2 = 0, { official = false } = {}) {
   if (!official && near(cluster.clusterKm2, labelKm2)) return cluster;
   return total - keptArea > TRIM_LIMIT * total ? spread : cluster;
 }
+
+/** The labeled area a drawing is compared with: km2 when the record has it, else from acres. */
+export const labelKm2 = (rec) => rec.km2 || rec.acres / 247.105;
+
+/** The one entry point for drawing a place: js/plate.js and scripts/check.mjs both call this. */
+export const layoutFor = (shape, rec) => planLayout(shape, labelKm2(rec), { official: isOfficial(rec.kind) });

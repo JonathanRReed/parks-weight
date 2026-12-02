@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LABEL_TOLERANCE, parseRings, planLayout } from "../js/layout.js";
+import { LABEL_TOLERANCE, labelKm2, layoutFor, parseRings, planLayout } from "../js/layout.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(join(root, file), "utf8");
@@ -150,10 +150,10 @@ const hasGeometry = (shape) =>
     shape &&
       typeof shape.d === "string" &&
       parseRings(shape.d).length &&
-      planLayout(shape).drawnKm2 > 0 &&
       Array.isArray(shape.bbox) &&
       shape.bbox.length === 4 &&
-      shape.bbox.every(Number.isFinite),
+      shape.bbox.every(Number.isFinite) &&
+      planLayout(shape).drawnKm2 > 0,
   );
 check(`every place has an outline (${parkShapes.length + landShapes.length} shapes)`, [
   ...parks.map((p) => !hasGeometry(parkShapes.find((s) => s.name === p.name)) && `${p.slug}: no outline`),
@@ -213,8 +213,9 @@ check(
   "state parks and forests draw whichever of whole or largest cluster matches the label",
   lands.map((m, i) => {
     if ((m.kind !== "state_park" && m.kind !== "state_forest") || !hasGeometry(landShapes[i])) return null;
-    const label = m.acres * ACRE_KM2;
-    const layout = planLayout(landShapes[i], label);
+    // layoutFor is what js/plate.js calls, so this measures the drawing a visitor sees.
+    const label = labelKm2(m);
+    const layout = layoutFor(landShapes[i], m);
     if (nearLabel(layout.drawnKm2, label)) return null;
     const better = nearLabel(layout.wholeKm2, label) ? "whole" : nearLabel(layout.clusterKm2, label) ? "largest cluster" : null;
     return better && `${m.slug}: drawn ${(layout.drawnKm2 / label).toFixed(2)} times the label, the ${better} would be ${((better === "whole" ? layout.wholeKm2 : layout.clusterKm2) / label).toFixed(2)}`;
@@ -268,8 +269,15 @@ const scriptSrc = read("_headers")
 if (!scriptSrc) hashProblems.push("_headers has no script-src directive");
 const allowedHashes = new Set([...(scriptSrc || "").matchAll(/'(sha256-[A-Za-z0-9+/=]+)'/g)].map((m) => m[1]));
 // Attributes by exact name, so data-src or a value containing "src=" is not mistaken for src.
-const attributes = (text) =>
-  new Map([...text.matchAll(/([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)].map((a) => [a[1].toLowerCase(), a[2] ?? a[3] ?? a[4] ?? ""]));
+// HTML keeps the first of a repeated attribute, so this does too.
+const attributes = (text) => {
+  const map = new Map();
+  for (const a of text.matchAll(/([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+    const name = a[1].toLowerCase();
+    if (!map.has(name)) map.set(name, a[2] ?? a[3] ?? a[4] ?? "");
+  }
+  return map;
+};
 const executable = (attrs) => {
   const type = attributes(attrs).get("type");
   if (type === undefined) return true;
@@ -278,12 +286,14 @@ const executable = (attrs) => {
 };
 if (!existsSync(join(root, "index.html"))) hashProblems.push("index.html is missing");
 for (const page of readdirSync(root).filter((f) => f.endsWith(".html"))) {
-  // Commented-out markup never runs, so strip comments before looking for scripts.
-  const html = read(page).replace(/<!--[\s\S]*?-->/g, "");
-  const tags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
+  // Walk the markup once. A comment is skipped whole, so commented-out scripts never count, and a
+  // script is taken whole, so a comment marker inside its text stays part of the body that is hashed.
+  const html = read(page);
+  const tokens = [...html.matchAll(/<!--[\s\S]*?-->|<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
+  const tags = tokens.filter((m) => m[1] !== undefined);
   // If a tag opens that the pattern above can't read, the check would pass it unseen.
-  const opened = (html.match(/<script\b/gi) || []).length;
-  if (opened !== tags.length) hashProblems.push(`${page}: ${opened} script tags open but ${tags.length} could be read`);
+  const outside = html.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "");
+  if (/<script\b/i.test(outside)) hashProblems.push(`${page}: a script tag opens that could not be read`);
   for (const [, attrs, body] of tags) {
     if (attributes(attrs).has("src") || !executable(attrs)) continue;
     const hash = `sha256-${createHash("sha256").update(body, "utf8").digest("base64")}`;
