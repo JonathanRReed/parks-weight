@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseRings, planLayout } from "../js/layout.js";
+import { LABEL_TOLERANCE, parseRings, planLayout } from "../js/layout.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(join(root, file), "utf8");
@@ -19,9 +19,9 @@ const ALLOW_DRIFT = 0.03;
 // Each entry is [drawn area / labeled area, why].
 const OUTLINE_ALLOW = {
   acadia: [0.71, "NPS boundary file smaller than the acreage report"],
-  "american-samoa": [1.35, "NPS boundary file larger than the acreage report"],
   "indiana-dunes": [1.21, "NPS boundary file larger than the acreage report"],
   "wrangell-st-elias": [1.26, "park polygon only"],
+  "american-samoa": [1.35, "NPS boundary file larger than the acreage report; every island unit is drawn"],
 };
 
 // Monuments and recreation areas allowed past the tolerance. None are NPS units, so there is no NPS
@@ -143,32 +143,25 @@ check(
   }),
 );
 
-// 8. Every place has an outline to draw: a path with at least one ring and a numeric bbox.
-// This runs before any allowlist is consulted, so an allowlisted place with no geometry still fails.
+// 8. Every place has an outline to draw: a path with at least one ring, a positive area and a numeric
+// bbox. This runs before any allowlist is consulted, so an allowlisted place with no geometry still fails.
 const hasGeometry = (shape) =>
-  Boolean(shape && typeof shape.d === "string" && parseRings(shape.d).length && Array.isArray(shape.bbox) && shape.bbox.length === 4 && shape.bbox.every(Number.isFinite));
+  Boolean(
+    shape &&
+      typeof shape.d === "string" &&
+      parseRings(shape.d).length &&
+      planLayout(shape).drawnKm2 > 0 &&
+      Array.isArray(shape.bbox) &&
+      shape.bbox.length === 4 &&
+      shape.bbox.every(Number.isFinite),
+  );
 check(`every place has an outline (${parkShapes.length + landShapes.length} shapes)`, [
   ...parks.map((p) => !hasGeometry(parkShapes.find((s) => s.name === p.name)) && `${p.slug}: no outline`),
   ...lands.map((m, i) => !hasGeometry(landShapes[i]) && `${m.slug}: no outline`),
 ]);
 
-// 9 and 10. What the plates draw matches the labeled area. Far-flung places can be trimmed to their
-// largest cluster (js/layout.js, the same code the plates run), so measure the drawn part only.
-function outlineKm2(shape) {
-  let units = 0;
-  for (const chunk of shape.d.split("M")) {
-    const n = (chunk.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
-    let twice = 0;
-    for (let i = 0; i + 1 < n.length; i += 2) {
-      const j = (i + 2) % n.length;
-      twice += n[i] * n[j + 1] - n[j] * n[i + 1];
-    }
-    units += Math.abs(twice) / 2;
-  }
-  const q = shape.q || 40;
-  return (units * q * q) / 1e6;
-}
-const drawnKm2 = (shape) => outlineKm2(shape) * planLayout(shape).kept;
+// 9 and 10. What the plates draw matches the labeled area. A far-flung place is drawn whole or as its
+// largest cluster (js/layout.js, the same code and the same label the plates use), so measure the drawn part.
 
 function outlineCheck(rows, allow, what) {
   const problems = [];
@@ -178,8 +171,9 @@ function outlineCheck(rows, allow, what) {
       problems.push(`${slug}: no outline to measure`);
       continue;
     }
-    const layout = planLayout(shape);
-    const ratio = drawnKm2(shape) / label;
+    // These rows are federal units, drawn whole unless only a sliver is left out (see planLayout).
+    const layout = planLayout(shape, label, { official: true });
+    const ratio = layout.drawnKm2 / label;
     const trimmed = layout.scattered ? `, trimmed to ${Math.round(layout.kept * 100)}% of its outline` : "";
     if (allow[slug]) {
       const [recorded] = allow[slug];
@@ -211,7 +205,23 @@ const landResult = outlineCheck(
 );
 check(`monument and recreation drawings within ${OUTLINE_TOLERANCE * 100}% of label (${landResult.allowed.length} allowed)`, landResult.problems);
 
-// 11. No state park or state forest has pieces more than STATE_GAP_KM apart: the largest gap in a minimum
+// 11. State park and state forest outlines come from PAD-US and often differ from the listed acreage, so
+// there is no blanket area check for them. But when a far-flung one is drawn more than the tolerance off
+// its label while the other drawing (whole, or largest cluster) would match, the renderer chose wrong.
+const nearLabel = (km2, label) => km2 != null && Math.abs(km2 / label - 1) <= LABEL_TOLERANCE;
+check(
+  "state parks and forests draw whichever of whole or largest cluster matches the label",
+  lands.map((m, i) => {
+    if ((m.kind !== "state_park" && m.kind !== "state_forest") || !hasGeometry(landShapes[i])) return null;
+    const label = m.acres * ACRE_KM2;
+    const layout = planLayout(landShapes[i], label);
+    if (nearLabel(layout.drawnKm2, label)) return null;
+    const better = nearLabel(layout.wholeKm2, label) ? "whole" : nearLabel(layout.clusterKm2, label) ? "largest cluster" : null;
+    return better && `${m.slug}: drawn ${(layout.drawnKm2 / label).toFixed(2)} times the label, the ${better} would be ${((better === "whole" ? layout.wholeKm2 : layout.clusterKm2) / label).toFixed(2)}`;
+  }),
+);
+
+// 12. No state park or state forest has pieces more than STATE_GAP_KM apart: the largest gap in a minimum
 // spanning tree over the pieces' bounding boxes, the same measure scripts/name_collisions.py uses.
 function largestGapKm(shape) {
   const q = shape.q || 40;
@@ -245,7 +255,7 @@ for (const slug of Object.keys(STATE_GAP_ALLOW)) {
 }
 check(`state parks and forests have no pieces over ${STATE_GAP_KM} km apart (${Object.keys(STATE_GAP_ALLOW).length} allowed)`, gapProblems);
 
-// 12. Every executable inline script hashes to a value the script-src directive allows. A script
+// 13. Every executable inline script hashes to a value the script-src directive allows. A script
 // with no type, a JavaScript type, "module" or "importmap" runs under script-src; data blocks such as
 // application/ld+json do not. Scripts with a src are external and covered by 'self'.
 const hashProblems = [];
@@ -257,28 +267,32 @@ const scriptSrc = read("_headers")
   .find((d) => /^script-src\s/i.test(d));
 if (!scriptSrc) hashProblems.push("_headers has no script-src directive");
 const allowedHashes = new Set([...(scriptSrc || "").matchAll(/'(sha256-[A-Za-z0-9+/=]+)'/g)].map((m) => m[1]));
+// Attributes by exact name, so data-src or a value containing "src=" is not mistaken for src.
+const attributes = (text) =>
+  new Map([...text.matchAll(/([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)].map((a) => [a[1].toLowerCase(), a[2] ?? a[3] ?? a[4] ?? ""]));
 const executable = (attrs) => {
-  const type = (attrs.match(/\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i) || []).slice(1).find((v) => v !== undefined);
+  const type = attributes(attrs).get("type");
   if (type === undefined) return true;
   const t = type.trim().toLowerCase();
   return t === "" || t === "module" || t === "importmap" || /^(text|application)\/(x-)?(java|ecma|j|live)script/.test(t);
 };
 if (!existsSync(join(root, "index.html"))) hashProblems.push("index.html is missing");
 for (const page of readdirSync(root).filter((f) => f.endsWith(".html"))) {
-  const html = read(page);
+  // Commented-out markup never runs, so strip comments before looking for scripts.
+  const html = read(page).replace(/<!--[\s\S]*?-->/g, "");
   const tags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
   // If a tag opens that the pattern above can't read, the check would pass it unseen.
   const opened = (html.match(/<script\b/gi) || []).length;
   if (opened !== tags.length) hashProblems.push(`${page}: ${opened} script tags open but ${tags.length} could be read`);
   for (const [, attrs, body] of tags) {
-    if (/\bsrc\s*=/i.test(attrs) || !executable(attrs)) continue;
+    if (attributes(attrs).has("src") || !executable(attrs)) continue;
     const hash = `sha256-${createHash("sha256").update(body, "utf8").digest("base64")}`;
     if (!allowedHashes.has(hash)) hashProblems.push(`${page}: inline script${attrs.trim() ? ` (${attrs.trim()})` : ""} ${hash} is not in _headers`);
   }
 }
 check("inline scripts match the CSP hash in _headers", hashProblems);
 
-// 13. Every file the stage script copies exists.
+// 14. Every file the stage script copies exists.
 const stage = read("scripts/stage.sh");
 const staged = stage
   .split("\n")

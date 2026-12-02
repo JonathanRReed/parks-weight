@@ -3,8 +3,9 @@
 
 const SCATTER_RATIO = 10;
 const SCATTER_REACH = 5;
-// A far-flung place may be trimmed to its largest cluster only when the pieces left out add up
-// to no more than this share of its area. Past that, every piece is drawn, however empty the plate.
+// When neither drawing of a far-flung place matches its label, it may be trimmed to its largest
+// cluster only when the pieces left out add up to no more than this share of its area. Past that,
+// every piece is drawn, however empty the plate.
 export const TRIM_LIMIT = 0.1;
 
 export function parseRings(d) {
@@ -31,21 +32,37 @@ export function parseRings(d) {
 
 export const midpoint = (b) => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
 
+// Federal units: the acreage is the agency's figure for the whole unit.
+export const isOfficial = (kind) => typeof kind === "string" && !kind.startsWith("state_");
+
+// A drawing "matches" its label when its area is within this share of the labeled area.
+export const LABEL_TOLERANCE = 0.15;
+
+const near = (km2, label) => label > 0 && Math.abs(km2 / label - 1) <= LABEL_TOLERANCE;
+
 /**
- * How a shape is drawn. Places made of far-flung pieces (the California coastal rocks, for one)
- * would shrink a plate to dots, so when the pieces outside the largest cluster are only a sliver
- * of the place (TRIM_LIMIT or less), the plate frames that cluster, re-centered on the origin
- * (`scattered`). When they are more than a sliver, every piece is drawn (`spread`), because a
- * shared-scale view must never show a place smaller than it is.
+ * How a shape is drawn. A place made of far-flung pieces (the California coastal rocks, for one) is
+ * drawn either whole (`spread`) or as its largest cluster re-centered on the origin (`scattered`).
+ * The choice follows what the label counts, given `labelKm2`:
+ * (a) if every piece together is within LABEL_TOLERANCE of the label, draw every piece;
+ * (b) else if the largest cluster alone is, draw the cluster: the label describes it. This step is
+ *     skipped for `official` units (national parks, monuments, recreation areas and forests), whose
+ *     acreage counts every piece, so a park never loses an island because one island happens to
+ *     match the number;
+ * (c) else trim only when the pieces left out are a sliver (TRIM_LIMIT or less of the area), so a
+ *     shared-scale view never shows a place much smaller than it is.
+ * `wholeKm2`, `clusterKm2` and `drawnKm2` let scripts/check.mjs confirm the better drawing won.
  * `kept` is the share of the outline's area that is drawn.
  */
-export function planLayout(shape) {
-  const whole = { d: shape.d, box: shape.bbox, dx: 0, dy: 0, scattered: false, spread: false, span: 0, kept: 1 };
-  if (shape.d.indexOf("M", 1) <= 0) return whole;
+export function planLayout(shape, labelKm2 = 0, { official = false } = {}) {
+  const q = shape.q || 40;
+  const toKm2 = (units) => (units * q * q) / 1e6;
   const rings = parseRings(shape.d);
   const total = rings.reduce((sum, r) => sum + r.area, 0);
+  const whole = { d: shape.d, box: shape.bbox, dx: 0, dy: 0, scattered: false, spread: false, span: 0, kept: 1, wholeKm2: toKm2(total), clusterKm2: null, drawnKm2: toKm2(total) };
+  if (rings.length < 2) return whole;
   const span = Math.max(shape.bbox[2] - shape.bbox[0], shape.bbox[3] - shape.bbox[1]);
-  if (rings.length < 2 || !(total > 0) || span <= SCATTER_RATIO * Math.sqrt(total)) return whole;
+  if (!(total > 0) || span <= SCATTER_RATIO * Math.sqrt(total)) return whole;
   rings.sort((a, b) => b.area - a.area);
   const [lx, ly] = midpoint(rings[0].bbox);
   const reach = SCATTER_REACH * Math.sqrt(total);
@@ -55,11 +72,14 @@ export function planLayout(shape) {
   });
   if (kept.length === rings.length) return whole;
   const keptArea = kept.reduce((sum, r) => sum + r.area, 0);
-  if (total - keptArea > TRIM_LIMIT * total) return { ...whole, spread: true, span };
+  const spread = { ...whole, spread: true, span, clusterKm2: toKm2(keptArea) };
   const box = kept.reduce(
     (acc, r) => [Math.min(acc[0], r.bbox[0]), Math.min(acc[1], r.bbox[1]), Math.max(acc[2], r.bbox[2]), Math.max(acc[3], r.bbox[3])],
     [Infinity, Infinity, -Infinity, -Infinity],
   );
   const [cx, cy] = midpoint(box);
-  return { d: kept.map((r) => r.d).join(""), box, dx: -cx, dy: -cy, scattered: true, spread: false, span, kept: keptArea / total };
+  const cluster = { ...spread, d: kept.map((r) => r.d).join(""), box, dx: -cx, dy: -cy, scattered: true, spread: false, kept: keptArea / total, drawnKm2: toKm2(keptArea) };
+  if (near(spread.wholeKm2, labelKm2)) return spread;
+  if (!official && near(cluster.clusterKm2, labelKm2)) return cluster;
+  return total - keptArea > TRIM_LIMIT * total ? spread : cluster;
 }

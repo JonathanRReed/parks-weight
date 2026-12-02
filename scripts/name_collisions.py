@@ -20,7 +20,12 @@ Ids stay as they are. Ranks for both kinds are recomputed.
 
 Run on its own to fix lands.json and land-shapes.json in place: python3 scripts/name_collisions.py
 rebuild_lands.py calls fix() on the rows in memory before it writes. Running it twice changes nothing.
-It also keeps five decimals of km2 under 1 km² on every lands row, so small places don't round to 0.
+
+Two cleanups on every lands row ride along:
+- A row whose path has no area (its points collapsed onto a line when simplified) is removed, record
+  and shape together, because there is nothing to draw.
+- km2 keeps five decimals under 1 km², on the record and on the shape, so small places don't round to 0.
+  A shape's km2 is the area of its path.
 """
 from __future__ import annotations
 
@@ -38,13 +43,13 @@ KINDS = ("state_park", "state_forest")
 KIND_LABEL = {"state_park": "State park", "state_forest": "State forest"}
 GAP_KM = 150.0
 
-# Over GAP_KM but one real system in one state. Largest gap and full span in km. Keep in step with
-# STATE_GAP_ALLOW in scripts/check.mjs.
+# Over GAP_KM but one real system in one state, by id (slug), so a same-named row elsewhere is still
+# checked. Largest gap and full span in km. Keep in step with STATE_GAP_ALLOW in scripts/check.mjs.
 EXCEPTIONS = {
-    "Ice Age Trail - Nw": "trail segments in WI, gap 179, span 216",
-    "Montana Fish, Wildlife and Parks": "agency holdings in MT, gap 263, span 640",
-    "North Dakota State Forest Service Land": "agency holdings in ND, gap 277, span 277",
-    "South Dakota Game Fish and Parks - Wildlife Division": "agency holdings in SD, gap 466, span 557",
+    "state-park-wi-ice-age-trail-nw": "Ice Age Trail segments in WI, gap 179, span 216",
+    "state-park-mt-montana-fish-wildlife-and-parks": "agency holdings in MT, gap 263, span 640",
+    "state-forest-nd-north-dakota-state-forest-service-land": "agency holdings in ND, gap 277, span 277",
+    "state-park-sd-south-dakota-game-fish-and-parks-wildlife-division": "agency holdings in SD, gap 466, span 557",
 }
 
 
@@ -151,8 +156,15 @@ def centroid(cluster, lat0, lon0, q):
 def fix(meta: list, shapes: list, states: list) -> tuple[list, list, list[str]]:
     """Fix name collisions on rows held in memory. Returns (meta, shapes, one line per change). Writes nothing."""
     notes = []
+    flat = [(m, s) for m, s in zip(meta, shapes) if s.get("d") and sum(r["m2"] for r in parse_rings(s["d"], s.get("q") or 40)) <= 0]
+    for m, _ in flat:
+        notes.append(f"{m['slug']}: removed, its path has no area ({m['acres']} acres listed)")
+    if flat:
+        gone = {id(m) for m, _ in flat}
+        kept_pairs = [(m, s) for m, s in zip(meta, shapes) if id(m) not in gone]
+        meta, shapes = [m for m, _ in kept_pairs], [s for _, s in kept_pairs]
     for m, s in zip(meta, shapes):
-        if m["kind"] not in KINDS or m["name"] in EXCEPTIONS or not s.get("d"):
+        if m["kind"] not in KINDS or m["slug"] in EXCEPTIONS or not s.get("d"):
             continue
         q = s.get("q") or 40
         groups = clusters(parse_rings(s["d"], q), q)
@@ -181,9 +193,16 @@ def fix(meta: list, shapes: list, states: list) -> tuple[list, list, list[str]]:
     for m in meta:
         if isinstance(m.get("acres"), (int, float)) and m["acres"] * ACRE_KM2 < 1:
             m["km2"] = km2_value(m["acres"] * ACRE_KM2)
+    # Shapes stored with two decimals under 1 km² (0.0 for the smallest): use the path's own area.
+    for s in shapes:
+        km2 = s.get("km2")
+        if isinstance(km2, (int, float)) and km2 < 1 and km2 == round(km2, 2) and s.get("d"):
+            drawn = km2_value(sum(r["m2"] for r in parse_rings(s["d"], s.get("q") or 40)) / 1e6)
+            if drawn != km2:
+                s["km2"] = drawn
 
     pairs = list(zip(meta, shapes))
-    for kind in KINDS:
+    for kind in sorted({m["kind"] for m in meta}):
         rows = sorted((p for p in pairs if p[0]["kind"] == kind), key=lambda p: (-p[0]["acres"], p[0]["rank"]))
         for rank, (m, s) in enumerate(rows, 1):
             m["rank"] = s["rank"] = rank
@@ -209,7 +228,7 @@ def main() -> None:
         return
     meta_path.write_text(out_meta)
     shapes_path.write_text(out_shapes)
-    print(f"wrote {len(meta)} lands, {len(notes)} collisions fixed")
+    print(f"wrote {len(meta)} lands, {len(notes)} rows changed or removed")
 
 
 if __name__ == "__main__":

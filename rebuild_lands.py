@@ -417,7 +417,7 @@ def fix_collisions(meta, shapes):
 
     meta, shapes, notes = name_collisions.fix(meta, shapes, name_collisions.load_states(OUT))
     for line in notes:
-        print("  collision", line)
+        print("  " + line)
     return meta, shapes
 
 
