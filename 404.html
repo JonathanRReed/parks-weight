@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f1e9d6">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title>Page not found: Parks and Scale</title>
+  <!-- Served for any unknown path, so resolve every relative URL from the site root. -->
+  <base href="/">
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <!-- Same bytes as the inline script in index.html, so the hash in _headers covers both. -->
+  <script>
+    (function () {
+      var html = document.documentElement, theme, font;
+      if (location.hostname === "jonathanrreed.github.io") {
+        location.replace("https://pw.jonathanrreed.com/" + location.search + location.hash);
+        return;
+      }
+      try {
+        theme = localStorage.getItem("pas-theme");
+        font = localStorage.getItem("pas-font");
+      } catch (e) {}
+      if (theme !== "dark" && theme !== "light") theme = "system";
+      var resolved = theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;
+      html.dataset.themePref = theme;
+      html.dataset.theme = resolved;
+      document.querySelector('meta[name="theme-color"]').content = resolved === "dark" ? "#18281f" : "#f1e9d6";
+      if (font === "classic" || font === "dyslexic") {
+        html.dataset.font = font;
+        return;
+      }
+      ["instrument-serif-italic", "hanken-grotesk-normal"].forEach(function (name) {
+        var link = document.createElement("link");
+        link.rel = "preload";
+        link.as = "font";
+        link.type = "font/woff2";
+        link.crossOrigin = "";
+        link.href = "fonts/" + name + ".woff2";
+        document.head.appendChild(link);
+      });
+    })();
+  </script>
+  <style>
+    .lost {
+      position: relative;
+      display: grid;
+      justify-items: start;
+      gap: 22px;
+      max-width: 640px;
+      margin: clamp(16px, 6vh, 64px) auto 0;
+      padding: clamp(28px, 6vw, 56px);
+      background: var(--paper);
+      border: 1px solid var(--ink);
+      box-shadow: 6px 6px 0 var(--print);
+    }
+    .lost::after {
+      content: "";
+      position: absolute;
+      inset: 5px;
+      border: 1px solid var(--rule);
+      pointer-events: none;
+    }
+    .lost h1 {
+      font: var(--ital) 400 calc(44px * var(--ds))/1.08 var(--serif);
+      text-wrap: balance;
+    }
+    .lost .btn {
+      position: relative;
+      z-index: 1;
+    }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./" aria-label="Parks and Scale, home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M2.5 26L12 6l6 11 3-5 8.5 14z"/><path class="inner" d="M13 26l5-9 3.5 6 1.5-2.5L26 26z"/></svg>
+      <span>Parks and Scale</span>
+    </a>
+  </header>
+
+  <main id="main">
+    <section class="lost" aria-labelledby="lostTitle">
+      <h1 id="lostTitle">There's nothing here to draw.</h1>
+      <a class="btn primary" href="./">Back to the atlas</a>
+    </section>
+  </main>
+</body>
+</html>

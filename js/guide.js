@@ -1,6 +1,6 @@
 import { $, debounce, el, fmt, icon, areaText } from "./util.js";
 import { KINDS, allStates, kindTotal, landsLoaded, placeLine, places } from "./data.js";
-import { thumb } from "./plate.js";
+import { gridScaleBar, sameScale, thumb } from "./plate.js";
 import { onChange, saved, toggleSaved, toggleVisited, visited } from "./store.js";
 
 const PAGE = 48;
@@ -19,6 +19,11 @@ const SORTS = {
 };
 
 const filters = { kind: "all", status: "all", state: "", q: "", sort: "large", limit: PAGE };
+
+// "Same scale" lives in memory only, off on every visit. When on, `shared` holds the one scale
+// for the whole filtered list, so loading more cards never changes it.
+let sameScaleOn = false;
+let shared = null;
 
 function matches(p) {
   if (filters.kind !== "all" && p.kind !== filters.kind) return false;
@@ -39,6 +44,7 @@ export function initGuide(ctx) {
   const grid = $("#guideGrid");
   const count = $("#guideCount");
   const more = $("#guideMore");
+  const scaleHost = $("#guideScale");
 
   function renderPassport() {
     passport.replaceChildren(
@@ -56,8 +62,9 @@ export function initGuide(ctx) {
     );
   }
 
-  function chip(label, pressed, onclick) {
-    return el("button", { type: "button", class: "chip", "aria-pressed": String(pressed), onclick }, label);
+  // `key` names the control so focus can move to its replacement when the controls are rebuilt.
+  function chip(label, pressed, onclick, key) {
+    return el("button", { type: "button", class: "chip", "aria-pressed": String(pressed), "data-focus": key, onclick }, label);
   }
 
   function renderControls() {
@@ -70,6 +77,7 @@ export function initGuide(ctx) {
       "select",
       {
         "aria-label": "State",
+        "data-focus": "state",
         onchange: (e) => {
           filters.state = e.target.value;
           rerun();
@@ -82,6 +90,7 @@ export function initGuide(ctx) {
       "select",
       {
         "aria-label": "Sort",
+        "data-focus": "sort",
         onchange: (e) => {
           filters.sort = e.target.value;
           rerun();
@@ -93,6 +102,7 @@ export function initGuide(ctx) {
       type: "search",
       placeholder: "Search by name or state",
       "aria-label": "Search places",
+      "data-focus": "search",
       value: filters.q,
       autocomplete: "off",
       oninput: debounce((e) => {
@@ -101,24 +111,47 @@ export function initGuide(ctx) {
         renderList();
       }, 120),
     });
+    // Rebuilding detaches the focused control (a chip pressed from the keyboard, or anything when the
+    // land data arrives), so note which one it was first and focus its replacement after.
+    const active = document.activeElement;
+    const hadFocus = active && controls.contains(active) ? active.dataset.focus : null;
     controls.replaceChildren(
       el("label", { class: "search" }, icon("search"), search),
       el(
         "div",
         { class: "chips", role: "group", "aria-label": "Type" },
-        chip("All types", filters.kind === "all", () => ((filters.kind = "all"), rerun())),
-        ...KINDS.map((k) => chip(k.label, filters.kind === k.id, () => ((filters.kind = k.id), rerun()))),
+        chip("All types", filters.kind === "all", () => ((filters.kind = "all"), rerun()), "kind:all"),
+        ...KINDS.map((k) => chip(k.label, filters.kind === k.id, () => ((filters.kind = k.id), rerun()), `kind:${k.id}`)),
       ),
       el(
         "div",
         { class: "map-row" },
-        el("div", { class: "chips", role: "group", "aria-label": "Status" }, ...STATUS.map((s) => chip(s.label, filters.status === s.id, () => ((filters.status = s.id), rerun())))),
+        el("div", { class: "chips", role: "group", "aria-label": "Status" }, ...STATUS.map((s) => chip(s.label, filters.status === s.id, () => ((filters.status = s.id), rerun()), `status:${s.id}`))),
         el("label", { class: "select" }, stateSelect),
         el("label", { class: "select" }, sortSelect),
+        el(
+          "button",
+          {
+            type: "button",
+            class: "chip",
+            "aria-pressed": String(sameScaleOn),
+            "data-focus": "same-scale",
+            // Flip this button in place so keyboard focus stays on it.
+            onclick: (e) => {
+              sameScaleOn = !sameScaleOn;
+              e.currentTarget.setAttribute("aria-pressed", String(sameScaleOn));
+              renderList();
+            },
+          },
+          "Same scale",
+        ),
       ),
     );
-    const focused = document.activeElement;
-    if (focused?.matches?.('input[type="search"]')) search.focus();
+    const next = hadFocus && controls.querySelector(`[data-focus="${hadFocus}"]`);
+    if (next) {
+      next.focus({ preventScroll: true });
+      if (next === search) search.setSelectionRange(search.value.length, search.value.length);
+    }
   }
 
   function card(p) {
@@ -130,7 +163,7 @@ export function initGuide(ctx) {
       el(
         "button",
         { type: "button", class: "card-main", onclick: () => ctx.openPlace(p) },
-        el("span", { class: "card-plate" }, thumb(p)),
+        el("span", { class: "card-plate" }, thumb(p, shared?.side)),
         el("span", { class: "card-name" }, p.name),
         el("span", { class: "card-meta" }, placeLine(p)),
         el("span", { class: "card-acres" }, `${areaText(p.acres)} acres`),
@@ -147,9 +180,11 @@ export function initGuide(ctx) {
   function renderList() {
     const list = places.filter(matches).sort(SORTS[filters.sort].fn);
     const shown = list.slice(0, filters.limit);
+    shared = sameScaleOn && list.length ? sameScale(list) : null;
+    const specks = shared && list.length > 1 && shared.specks > list.length / 2 ? " Most are too small to see at this scale." : "";
     const note = landsLoaded() ? "" : " Still loading monuments, forests and state parks.";
     count.textContent = list.length
-      ? `${fmt(list.length)} ${list.length === 1 ? "place" : "places"}.${note}`
+      ? `${fmt(list.length)} ${list.length === 1 ? "place" : "places"}.${specks}${note}`
       : `Nothing matches.${note}`;
     if (!list.length) {
       const hint =
@@ -164,7 +199,17 @@ export function initGuide(ctx) {
     }
     more.hidden = list.length <= shown.length;
     more.textContent = `Show ${Math.min(PAGE, list.length - shown.length)} more`;
+    drawScale();
   }
+
+  // The grid's one scale bar, measured from a drawn thumb so it matches what is on screen.
+  function drawScale() {
+    const sample = shared && grid.querySelector(".thumb");
+    const px = sample ? sample.getBoundingClientRect().width : 0;
+    scaleHost.hidden = !px;
+    scaleHost.innerHTML = px ? gridScaleBar(shared.side, px) : "";
+  }
+  new ResizeObserver(drawScale).observe(grid);
 
   more.addEventListener("click", () => {
     filters.limit += PAGE;

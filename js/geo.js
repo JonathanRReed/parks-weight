@@ -20,8 +20,11 @@ function albers({ lon0, lat1, lat2, centerLon, centerLat, scale, tx, ty }) {
   };
 }
 
+// Alaska is drawn at this fraction of the lower 48 scale so it fits as an inset. Hawaii is not shrunk.
+export const ALASKA_SCALE = 0.35;
+
 const lower48 = albers({ lon0: -96, lat1: 29.5, lat2: 45.5, centerLon: -96.6, centerLat: 38.7, scale: K, tx: 480, ty: 250 });
-const alaska = albers({ lon0: -154, lat1: 55, lat2: 65, centerLon: -156, centerLat: 58.5, scale: 0.35 * K, tx: 480 - 0.307 * K, ty: 250 + 0.201 * K });
+const alaska = albers({ lon0: -154, lat1: 55, lat2: 65, centerLon: -156, centerLat: 58.5, scale: ALASKA_SCALE * K, tx: 480 - 0.307 * K, ty: 250 + 0.201 * K });
 const hawaii = albers({ lon0: -157, lat1: 8, lat2: 18, centerLon: -160, centerLat: 19.9, scale: K, tx: 480 - 0.205 * K, ty: 250 + 0.212 * K });
 
 export const KM_PER_UNIT = 6371 / K;

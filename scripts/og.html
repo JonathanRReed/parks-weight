@@ -1,0 +1,46 @@
+<!doctype html>
+<!--
+  Builds the social preview image (og.png) from the site's own plate renderer.
+  Serve the repo root, open /scripts/og.html at 1200 x 630 and screenshot the page.
+  Not deployed: scripts/stage.sh does not copy this file.
+-->
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <base href="../">
+  <title>Parks and Scale social image</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: var(--bg); }
+    .og { display: grid; grid-template-columns: 720px 1fr; gap: 38px; align-items: center; height: 630px; padding: 0 50px; box-sizing: border-box; }
+    .og .plate { width: 720px; height: 530px; aspect-ratio: auto; max-height: none; }
+    .og h1 { margin: 0 0 22px; font: italic 400 58px/1 var(--serif); color: var(--ink); }
+    .og p { margin: 0; font: 400 21px/1.5 var(--sans); color: var(--ink-soft); }
+    .og .ratio { margin: 150px 0 6px; font: italic 400 84px/1 var(--serif); color: var(--ink); }
+  </style>
+</head>
+<body>
+  <div class="og">
+    <figure id="ogPlate" class="plate"></figure>
+    <div>
+      <h1>Parks and Scale</h1>
+      <p>The true size of U.S. parks and forests, side by side at the same scale.</p>
+      <p class="ratio" id="ogRatio"></p>
+      <p id="ogLine"></p>
+    </div>
+  </div>
+  <script type="module">
+    import { getPlace, loadCore, ordered } from "./js/data.js";
+    import { liveFonts, livePalette, plateSvg } from "./js/plate.js";
+
+    await loadCore();
+    const [big, small] = ordered(getPlace("yellowstone"), getPlace("arches"));
+    document.querySelector("#ogPlate").innerHTML = plateSvg({ big, small, width: 720, height: 530, pal: livePalette, fonts: liveFonts, seed: big.id + small.id });
+    const ratio = Math.round(big.acres / small.acres);
+    document.querySelector("#ogRatio").textContent = `${ratio}×`;
+    document.querySelector("#ogLine").textContent = `${big.name} is ${ratio} times the size of ${small.name}.`;
+    await document.fonts.ready;
+    document.documentElement.classList.add("ready");
+  </script>
+</body>
+</html>

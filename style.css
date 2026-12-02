@@ -348,6 +348,7 @@ main {
   min-height: 42px;
   padding: 8px 16px;
   border-radius: var(--radius);
+  color: var(--ink);
   font-weight: 600;
   text-decoration: none;
 }
@@ -804,9 +805,6 @@ main {
   font-size: 14px;
 }
 @media (max-width: 759px) {
-  .map-stage {
-    height: clamp(300px, 56dvh, 460px);
-  }
   .chips.scroll,
   #mapTools .chips,
   #mapTools .map-row,
@@ -832,6 +830,12 @@ main {
   background: var(--paper);
   border: 1px solid var(--ink);
   box-shadow: 6px 6px 0 var(--print);
+}
+/* Phones: after the base rule so it wins. */
+@media (max-width: 759px) {
+  .map-stage {
+    height: clamp(300px, 56dvh, 460px);
+  }
 }
 .map-stage::after {
   content: "";
@@ -881,15 +885,26 @@ main {
   display: grid;
   gap: 6px;
 }
+/* The bar and the Alaska note sit on a paper backing so state lines and the Aleutians never run
+   through the text. The bar keeps its old position; the backing's padding makes up the offset. */
 .map-scale {
   position: absolute;
-  left: 18px;
-  bottom: 16px;
+  left: 12px;
+  bottom: 10px;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px;
+  gap: 4px 8px;
+  max-width: calc(100% - 24px);
+  padding: 6px;
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
   font-size: 12px;
   pointer-events: none;
+}
+.map-scale small {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--ink-soft);
 }
 .map-scale i {
   width: var(--bar, 60px);
@@ -958,6 +973,20 @@ main {
   height: 100%;
   background: var(--kind);
 }
+.guide-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  min-height: 26px;
+  margin: 10px 0;
+}
+.guide-status .status {
+  margin: 0;
+}
+.guide-scale svg {
+  overflow: visible;
+}
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
@@ -996,6 +1025,12 @@ main {
   overflow: visible;
 }
 .thumb path {
+  vector-effect: non-scaling-stroke;
+}
+/* Same scale: marks where an outline too small to see sits. Its color comes from the place's type. */
+.thumb .locator {
+  fill: none;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .card-name {

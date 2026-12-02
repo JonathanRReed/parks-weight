@@ -1,6 +1,6 @@
 import { $, el, fmt, icon, areaText } from "./util.js";
 import { KINDS, allStates, placeLine, places, stateList } from "./data.js";
-import { KM_PER_UNIT, loadMapShapes, project } from "./geo.js";
+import { ALASKA_SCALE, KM_PER_UNIT, loadMapShapes, project } from "./geo.js";
 import { onChange, visited } from "./store.js";
 
 const CELL = 38;
@@ -180,14 +180,30 @@ export function initMap(ctx) {
     return g;
   }
 
+  // The bar is true for the lower 48 and Hawaii. Alaska is an inset drawn smaller, so the note says
+  // so. The bar switches to Alaska's own scale only when Alaska is what's on screen: the view is
+  // centered inside the Alaska inset and no wider than 1.75 times it (the Alaska filter frames it at
+  // 1.5). The whole country, or a view with Alaska at its edge, keeps the main bar and the note.
+  function alaskaInView(b) {
+    const ak = shapes.stateBounds.AK;
+    if (!ak) return false;
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    return cx >= ak[0] && cx <= ak[2] && cy >= ak[1] && cy <= ak[3] && b.w <= 1.75 * (ak[2] - ak[0]);
+  }
+
   function renderScale(b) {
-    const milesPerUnit = (KM_PER_UNIT / 1.609344) * 1;
+    const forAlaska = alaskaInView(b);
+    const milesPerUnit = KM_PER_UNIT / 1.609344 / (forAlaska ? ALASKA_SCALE : 1);
     const pxPerMile = 1 / (milesPerUnit * b.k);
     let miles = NICE_MILES[0];
     for (const m of NICE_MILES) if (m * pxPerMile <= 130) miles = m;
     const width = miles * pxPerMile;
     scaleBar.style.setProperty("--bar", `${width}px`);
     scaleBar.querySelector("span").textContent = `${fmt(miles)} mi`;
+    scaleBar.querySelector("small").textContent = forAlaska
+      ? "Scale for Alaska, which is drawn at about a third of the lower 48 scale."
+      : "Alaska is drawn at about a third of this scale.";
   }
 
   function render() {
