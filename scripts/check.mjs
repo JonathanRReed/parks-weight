@@ -64,7 +64,6 @@ function check(name, problems) {
   }
 }
 
-// 1. Every JSON file parses.
 const jsonFiles = readdirSync(root).filter((f) => f.endsWith(".json") || f === "site.webmanifest");
 const data = {};
 check(
@@ -88,7 +87,6 @@ const parkShapes = data["shapes.json"].parks;
 const lands = data["lands.json"];
 const landShapes = data["land-shapes.json"].lands;
 
-// 2. parks.json and shapes.json describe the same parks.
 const parkNames = parks.map((p) => p.name);
 const shapeNames = parkShapes.map((s) => s.name);
 check("parks.json and shapes.json names match", [
@@ -128,7 +126,6 @@ for (const [kind, rows] of kinds) {
 }
 check(`ranks follow acreage (${[...kinds].map(([k, r]) => `${k} ${r.length}`).join(", ")})`, rankProblems);
 
-// 6. Park descriptions end on a complete sentence.
 check(
   "park descriptions end in terminal punctuation",
   parks.map((p) => !/[.!?]["”’)]?$/.test((p.description || "").trim()) && `${p.slug}: ...${(p.description || "").slice(-40)}`),
