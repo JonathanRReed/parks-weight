@@ -157,12 +157,13 @@
   </div>
 
   <main id="main" tabindex="-1">
+    <h1 class="sr-only">Parks and Scale</h1>
     <p id="loadError" class="notice" role="alert" hidden>The park data didn't load. Check your connection and reload the page.</p>
     <p id="landsError" class="notice" role="status" hidden>Monuments, forests and state parks didn't load. National parks still work.</p>
     <noscript><p class="notice">Parks and Scale needs JavaScript to draw the maps.</p></noscript>
 
     <section class="view" data-view="compare" aria-labelledby="compareTitle">
-      <h1 class="sr-only" id="compareTitle">Compare the true size of two places</h1>
+      <h2 class="sr-only" id="compareTitle">Compare the true size of two places</h2>
       <p id="hint" class="hint" hidden>
         <span>Both shapes share one scale. Tap a shape for the details.</span>
         <button type="button" class="text-btn" id="hintClose">Got it</button>
@@ -181,7 +182,7 @@
     </section>
 
     <section class="view" data-view="map" aria-labelledby="mapTitle" hidden>
-      <h1 class="sr-only" id="mapTitle">Map of U.S. parks and forests</h1>
+      <h2 class="sr-only" id="mapTitle">Map of U.S. parks and forests</h2>
       <div id="mapTools" class="tools"></div>
       <div id="mapStage" class="map-stage">
         <svg id="usMap" role="img" aria-label="Map of the United States with parks and forests marked"></svg>
@@ -193,7 +194,7 @@
     </section>
 
     <section class="view" data-view="guide" aria-labelledby="guideTitle" hidden>
-      <h1 class="sr-only" id="guideTitle">Field guide</h1>
+      <h2 class="sr-only" id="guideTitle">Field guide</h2>
       <div id="passport" class="passport"></div>
       <div id="guideControls" class="tools"></div>
       <div class="guide-status">
