@@ -311,5 +311,14 @@ check(
   staged.map((f) => !existsSync(join(root, f)) && `missing: ${f}`),
 );
 
+// The source repository belongs to the code, and the code identifies the app it builds.
+const schema = JSON.parse(read("index.html").match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+const app = schema["@graph"].find((node) => node["@type"] === "WebApplication");
+const source = schema["@graph"].find((node) => node["@type"] === "SoftwareSourceCode");
+check("the source record points to the web app", [
+  (!app || app.codeRepository) && "expected a WebApplication without codeRepository",
+  (!source?.codeRepository || source.targetProduct?.["@id"] !== app?.["@id"]) && "missing source repository or app link",
+]);
+
 console.log(failures.length ? `\n${failures.length} check(s) failed.` : "\nAll checks passed.");
 process.exit(failures.length ? 1 : 0);
