@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Checks the data files and deploy inputs. No dependencies. Run from anywhere: node scripts/check.mjs
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LABEL_TOLERANCE, labelKm2, layoutFor, parseRings, planLayout } from "../js/layout.js";
@@ -310,6 +312,34 @@ check(
   `scripts/stage.sh lists only existing files (${staged.length})`,
   staged.map((f) => !existsSync(join(root, f)) && `missing: ${f}`),
 );
+
+// Run the deploy step in a private temporary directory, without publishing.
+if (process.platform !== "win32") {
+  const scratch = mkdtempSync(join(tmpdir(), "parks-stage-"));
+  try {
+    const out = execFileSync("sh", [join(root, "scripts/stage.sh")], {
+      env: { ...process.env, TMPDIR: scratch },
+      encoding: "utf8",
+    }).trim();
+    const css = readFileSync(join(out, "style.css"), "utf8");
+    const main = join(out, "js/main.js");
+    const js = readFileSync(main, "utf8");
+    const modules = readdirSync(join(root, "js")).filter((name) => name.endsWith(".js"));
+    const bundled = spawnSync("bun", ["--version"]).status === 0;
+    check("staged styles, scripts and cached module URLs", [
+      !css.includes("fonts/instrument-serif-normal.woff2") && "font path missing",
+      !css.includes("@media print") && "print styles missing",
+      ...modules.map((file) => !existsSync(join(out, "js", file)) && `missing module: ${file}`),
+      bundled && css.length >= read("style.css").length && "CSS did not shrink",
+      bundled && /from\s*["']\.\//.test(js) && "main.js still imports other modules",
+      bundled && js.length >= modules.reduce((n, file) => n + read(join("js", file)).length, 0) && "JS did not shrink",
+      !bundled && (js !== read("js/main.js") || css !== read("style.css")) && "fallback files changed",
+      spawnSync(process.execPath, ["--check", main]).status !== 0 && "invalid staged JavaScript",
+    ]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
 
 // The source repository belongs to the code, and the code identifies the app it builds.
 const schema = JSON.parse(read("index.html").match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);

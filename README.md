@@ -41,7 +41,9 @@ Metadata lives in the `<head>` of `index.html`: title, description, canonical UR
 
 ## Deploying
 
-The site is static and runs on Cloudflare Pages (project `parks-and-scale`) at pw.jonathanrreed.com.
+The site runs on Cloudflare Pages at pw.jonathanrreed.com. The project is `parks-and-scale`.
+
+When Bun is available, staging minifies the CSS and bundles the JavaScript into `js/main.js`. Older cached pages can still load the individual modules. Without Bun, staging copies the source files unchanged.
 
 ```bash
 scripts/deploy.sh   # stages only the served files, then runs wrangler pages deploy
