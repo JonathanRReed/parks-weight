@@ -1,17 +1,8 @@
 import { $, el, fmt, areaText } from "./util.js";
-import { KINDS, landsLoaded, placeLine, places } from "./data.js";
+import { KINDS, bySizeDesc, landsLoaded, placeLine, searchMeta } from "./data.js";
 import { thumb } from "./plate.js";
 
 const RESULT_LIMIT = 60;
-
-function score(place, tokens) {
-  const name = place.name.toLowerCase();
-  const haystack = `${name} ${place.states.join(" ").toLowerCase()} ${place.kind.replace("_", " ")}`;
-  if (!tokens.every((t) => haystack.includes(t))) return -1;
-  if (name.startsWith(tokens[0])) return 3;
-  if (name.includes(` ${tokens[0]}`)) return 2;
-  return 1;
-}
 
 export function initChooser(ctx) {
   const dialog = $("#chooser");
@@ -21,41 +12,84 @@ export function initChooser(ctx) {
   const title = $("#chooserTitle");
   let replacing = null;
   let kind = "all";
+  let pending = true;
 
-  function renderChips() {
-    chips.replaceChildren(
-      ...[{ id: "all", label: "All" }, ...KINDS].map((k) =>
-        el(
-          "button",
-          {
-            type: "button",
-            class: "chip",
-            "aria-pressed": String(kind === k.id),
-            onclick: () => {
-              kind = k.id;
-              renderChips();
-              renderList();
+  let chipsBuilt = false;
+
+  function syncChips() {
+    if (!chipsBuilt) {
+      chipsBuilt = true;
+      chips.replaceChildren(
+        ...[{ id: "all", label: "All" }, ...KINDS].map((k) =>
+          el(
+            "button",
+            {
+              type: "button",
+              class: "chip",
+              "data-kind": k.id,
+              "aria-pressed": String(kind === k.id),
+              onclick: (event) => {
+                kind = k.id;
+                for (const button of chips.children) button.setAttribute("aria-pressed", String(button === event.currentTarget));
+                renderList();
+              },
             },
-          },
-          k.label,
+            k.label,
+          ),
         ),
-      ),
-    );
+      );
+      return;
+    }
+    for (const button of chips.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.kind === kind));
+    }
   }
 
   function renderList() {
     const tokens = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    let hits = places.filter((p) => (kind === "all" || p.kind === kind) && p !== replacing);
-    if (tokens.length) {
-      hits = hits
-        .map((p) => [p, score(p, tokens)])
-        .filter(([, s]) => s > 0)
-        .sort((a, b) => b[1] - a[1] || b[0].acres - a[0].acres)
-        .map(([p]) => p);
+    const pair = ctx.getPair() || [replacing];
+    const skipA = pair[0];
+    const skipB = pair[1];
+    const ordered = bySizeDesc();
+    let total = 0;
+    let shown;
+    if (!tokens.length) {
+      shown = [];
+      for (let i = 0; i < ordered.length; i++) {
+        const p = ordered[i];
+        if ((kind !== "all" && p.kind !== kind) || p === skipA || p === skipB) continue;
+        total++;
+        if (shown.length < RESULT_LIMIT) shown.push(p);
+      }
     } else {
-      hits = hits.sort((a, b) => b.acres - a.acres);
+      const first = tokens[0];
+      const wordFirst = ` ${first}`;
+      const t3 = [];
+      const t2 = [];
+      const t1 = [];
+      for (let i = 0; i < ordered.length; i++) {
+        const p = ordered[i];
+        if ((kind !== "all" && p.kind !== kind) || p === skipA || p === skipB) continue;
+        const meta = searchMeta(p);
+        let ok = true;
+        for (let j = 0; j < tokens.length; j++) {
+          if (!meta.chooser.includes(tokens[j])) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+        total++;
+        if (meta.name.startsWith(first)) {
+          if (t3.length < RESULT_LIMIT) t3.push(p);
+        } else if (meta.name.includes(wordFirst)) {
+          if (t3.length + t2.length < RESULT_LIMIT) t2.push(p);
+        } else if (t3.length + t2.length + t1.length < RESULT_LIMIT) {
+          t1.push(p);
+        }
+      }
+      shown = t3.concat(t2, t1).slice(0, RESULT_LIMIT);
     }
-    const shown = hits.slice(0, RESULT_LIMIT);
     const rows = shown.map((p) =>
       el(
         "li",
@@ -69,10 +103,12 @@ export function initChooser(ctx) {
       ),
     );
     const notes = [];
-    if (!landsLoaded()) notes.push(el("li", { class: "list-note" }, "Loading monuments, forests and state parks…"));
+    if (!landsLoaded()) {
+      notes.push(el("li", { class: "list-note" }, pending ? "Loading monuments, forests and state parks…" : "Only national parks loaded."));
+    }
     if (!rows.length) notes.push(el("li", { class: "list-note" }, "No match. Try a shorter name or another type."));
-    if (hits.length > RESULT_LIMIT) {
-      notes.push(el("li", { class: "list-note" }, `Showing ${RESULT_LIMIT} of ${fmt(hits.length)}. Type to narrow it down.`));
+    if (total > RESULT_LIMIT) {
+      notes.push(el("li", { class: "list-note" }, `Showing ${RESULT_LIMIT} of ${fmt(total)}. Type to narrow it down.`));
     }
     list.replaceChildren(...rows, ...notes);
   }
@@ -87,7 +123,16 @@ export function initChooser(ctx) {
   });
   $("#chooserClose").addEventListener("click", () => dialog.close());
   input.addEventListener("input", renderList);
-  ctx.landsReady.then(() => dialog.open && renderList());
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing && input.value.trim()) {
+      event.preventDefault();
+      list.querySelector(".row")?.click();
+    }
+  });
+  ctx.landsReady.then(() => {
+    pending = false;
+    if (dialog.open) renderList();
+  });
 
   return {
     open(place) {
@@ -95,7 +140,7 @@ export function initChooser(ctx) {
       kind = "all";
       input.value = "";
       title.textContent = `Replace ${place.name}`;
-      renderChips();
+      syncChips();
       renderList();
       dialog.showModal();
       list.scrollTop = 0;

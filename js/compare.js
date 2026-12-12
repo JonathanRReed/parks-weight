@@ -1,6 +1,7 @@
 import { $, el, fmt, icon, areaText, km2Of } from "./util.js";
 import { kindPlural, kindTotal, ordered, placeLine } from "./data.js";
-import { fitBox, liveFonts, livePalette, plateSvg, scatterNote, shapeD } from "./plate.js";
+import { comparisonPlate, fitBox, scatterNote, shapeD, updateComparisonPlate } from "./plate.js";
+import { printScene, seal } from "./illustration.js";
 import { dismissHint, hintSeen, onChange, toggleVisited, visited } from "./store.js";
 
 const MAX_ICONS = 60;
@@ -46,7 +47,22 @@ export function initCompare(ctx) {
   const captions = $("#captions");
   const fit = $("#fit");
   const hint = $("#hint");
-  let enterNext = false;
+  const scale = $("#plateScale");
+  const beside = $("#beside");
+  const overlay = $("#overlay");
+  let stacked = false;
+  let lastPair = [];
+  let lastSize = "";
+
+  function arrange(next) {
+    stacked = next;
+    beside.setAttribute("aria-pressed", String(!stacked));
+    overlay.setAttribute("aria-pressed", String(stacked));
+    drawPlate();
+  }
+  beside.addEventListener("click", () => arrange(false));
+  overlay.addEventListener("click", () => arrange(true));
+  $("#pairArt").addEventListener("click", () => ctx.openArt("pair"));
 
   $("#shuffle").addEventListener("click", () => ctx.shuffle());
   const shareLabel = $("#shareLabel");
@@ -79,7 +95,7 @@ export function initCompare(ctx) {
   plate.addEventListener("click", (event) => {
     const role = event.target.closest("[data-role]")?.dataset.role;
     const pair = ctx.getPair();
-    if (role && pair) ctx.openPlace(role === "big" ? pair[0] : pair[1]);
+    if (role && pair) ctx.openPlace(ordered(...pair)[role === "big" ? 0 : 1]);
   });
   $("#hintClose").addEventListener("click", () => {
     dismissHint();
@@ -87,84 +103,103 @@ export function initCompare(ctx) {
   });
   hint.hidden = hintSeen();
 
-  new ResizeObserver(() => draw()).observe(plate);
-  onChange(() => draw());
+  new ResizeObserver(drawPlate).observe(plate);
+  onChange((reason) => {
+    if (reason && reason !== "visited") return;
+    captions.querySelectorAll(".stamp").forEach((button, i) => {
+      const been = visited.has(lastPair[i].id);
+      button.setAttribute("aria-pressed", String(been));
+      button.lastChild.textContent = been ? "Been here" : "Mark visited";
+    });
+  });
 
-  function caption(place, index) {
-    const id = place.id;
+  function caption(place, role) {
+    const { id, name } = place;
     const been = visited.has(id);
-    const area = areaText(km2Of(place));
+    const badge = el("span", { "aria-hidden": "true" });
+    badge.innerHTML = seal(place);
+    const size = name.length > 25 ? "long" : name.length > 12 ? "medium" : "short";
     return el(
       "article",
-      { class: "caption" },
-      el("span", { class: "numeral", "aria-hidden": "true" }, String(index + 1)),
+      { class: "caption", "data-side": role },
+      el(
+        "div",
+        { class: "caption-heading" },
+        badge,
+        el("h2", { class: size, "aria-labelledby": `place-${role}` }, el("button", {
+          type: "button", class: "name-btn", "aria-label": `Change ${name}`, "aria-haspopup": "dialog",
+          onclick: () => ctx.openChooser(place),
+        }, el("span", { id: `place-${role}` }, name), icon("down"))),
+        el("p", { class: "caption-meta" }, placeLine(place)),
+      ),
       el(
         "div",
         { class: "caption-body" },
-        el("h2", {}, el("button", { type: "button", class: "name-btn", onclick: () => ctx.openPlace(place) }, place.name)),
-        el("p", { class: "caption-meta" }, placeLine(place)),
-        el("p", { class: "caption-stat" }, `${areaText(place.acres)} acres`, el("span", {}, `${area} km²`)),
+        el("p", { class: "caption-stat" }, `${areaText(place.acres)} acres`, el("span", {}, `${areaText(km2Of(place))} km²`)),
         rankLine(place) ? el("p", { class: "caption-rank" }, rankLine(place)) : null,
-      ),
-      el(
-        "div",
-        { class: "caption-actions" },
-        el("button", { type: "button", class: "text-btn", onclick: () => ctx.openChooser(place) }, "Change"),
         el(
-          "button",
-          { type: "button", class: "stamp", "aria-pressed": String(been), onclick: () => toggleVisited(id) },
-          icon("check"),
-          been ? "Been here" : "Mark visited",
+          "div",
+          { class: "caption-actions" },
+          el("button", { type: "button", class: "text-btn", "aria-label": `Details for ${name}`, onclick: () => ctx.openPlace(place) }, "Details"),
+          el(
+            "button",
+            { type: "button", class: "stamp", "aria-pressed": String(been), "aria-labelledby": `stamp-${role} place-${role}`, onclick: () => toggleVisited(id) },
+            icon("check"),
+            el("span", { id: `stamp-${role}` }, been ? "Been here" : "Mark visited"),
+          ),
         ),
       ),
     );
+  }
+
+  function drawPlate() {
+    const width = plate.clientWidth;
+    const height = plate.clientHeight;
+    if (!lastPair.length || width < 80 || height < 80) return;
+    const size = `${width}:${height}:${stacked}`;
+    if (lastSize === size) return;
+    lastSize = size;
+    if (updateComparisonPlate(plate, scale, lastPair[0], lastPair[1], width, height, stacked)) return;
+    const result = comparisonPlate(...lastPair, width, height, stacked, printScene);
+    plate.innerHTML = result.drawing;
+    scale.innerHTML = result.scale;
   }
 
   function draw() {
     const pair = ctx.getPair();
     if (!pair) return;
     const [big, small] = ordered(...pair);
-    const width = Math.round(plate.clientWidth);
-    const height = Math.round(plate.clientHeight);
-    if (width < 80 || height < 80) return;
-
-    plate.innerHTML = plateSvg({ big, small, width, height, pal: livePalette, fonts: liveFonts, seed: `${big.id}${small.id}` });
-    if (enterNext) {
-      plate.classList.remove("enter");
-      void plate.offsetWidth;
-      plate.classList.add("enter");
-      enterNext = false;
-    }
-
-    captions.replaceChildren(caption(big, 0), caption(small, 1));
+    if (big === lastPair[0] && small === lastPair[1]) return drawPlate();
+    const replacing = captions.contains(document.activeElement);
+    const nextSide = lastPair.includes(big) ? "small" : "big";
+    lastPair = [big, small];
+    lastSize = "";
+    captions.replaceChildren(caption(big, "big"), caption(small, "small"));
+    if (replacing) captions.querySelector(`[data-side="${nextSide}"] .name-btn`).focus({ preventScroll: true });
     const noteText = [big, small].map(scatterNote).filter(Boolean).join(" ");
     const note = () => (noteText ? el("p", { class: "fit-note" }, noteText) : "");
 
     const ratio = big.acres / small.acres;
     if (ratio < 1.05) {
       fit.replaceChildren(el("p", { class: "fit-line" }, `${big.name} and ${small.name} are about the same size.`), note());
-      return;
+    } else {
+      const ratioEl = el("p", { class: ratio >= 1000 ? "fit-ratio many" : "fit-ratio" }, el("strong", {}, `${ratioText(ratio)}×`));
+      const line = `${big.name} is ${ratioText(ratio)} times the size of ${small.name}.`;
+      if (ratio > MAX_DRAWN_RATIO) {
+        fit.replaceChildren(ratioEl, el("p", { class: "fit-line" }, line), note());
+      } else {
+        $("#waffle-shape").setAttribute("d", shapeD(small));
+        const { icons, unit } = waffle(small, ratio);
+        fit.replaceChildren(
+          ratioEl,
+          el("div", { class: "waffle", role: "img", "aria-label": `${ratioText(ratio)} copies of ${small.name}` }, ...icons),
+          el("p", { class: "fit-line" }, line, unit > 1 ? el("span", { class: "fit-unit" }, ` Each shape stands for ${fmt(unit)}.`) : null),
+          note(),
+        );
+      }
     }
-    const ratioEl = el("p", { class: "fit-ratio" }, el("strong", {}, `${ratioText(ratio)}×`));
-    const line = `${big.name} is ${ratioText(ratio)} times the size of ${small.name}.`;
-    if (ratio > MAX_DRAWN_RATIO) {
-      fit.replaceChildren(ratioEl, el("p", { class: "fit-line" }, line, el("span", { class: "fit-unit" }, " That's too many to draw.")), note());
-      return;
-    }
-    $("#waffle-shape").setAttribute("d", shapeD(small));
-    const { icons, unit } = waffle(small, ratio);
-    fit.replaceChildren(
-      ratioEl,
-      el("div", { class: "waffle", role: "img", "aria-label": `${ratioText(ratio)} copies of ${small.name}` }, ...icons),
-      el("p", { class: "fit-line" }, line, unit > 1 ? el("span", { class: "fit-unit" }, ` Each shape stands for ${fmt(unit)}.`) : null),
-      note(),
-    );
+    drawPlate();
   }
 
-  return {
-    draw,
-    animateNext() {
-      enterNext = true;
-    },
-  };
+  return { draw };
 }

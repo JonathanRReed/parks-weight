@@ -8,24 +8,69 @@ const SCATTER_REACH = 5;
 // every piece is drawn, however empty the plate.
 export const TRIM_LIMIT = 0.1;
 
+// Our outlines use absolute coordinate pairs. Scan them without allocating a list of strings.
+// Use the native decimal conversion for small islands with sub-unit coordinates.
+export function forEachPoint(path, visit, start = 0, end = path.length) {
+  let x;
+  let i = start;
+  while (i < end) {
+    const first = i;
+    const negative = path[i] === "-";
+    if (negative) i++;
+    const digits = i;
+    let value = 0;
+    while (i < end) {
+      const code = path.charCodeAt(i) - 48;
+      if (code < 0 || code > 9) break;
+      value = value * 10 + code;
+      i++;
+    }
+    if (digits === i) {
+      i++;
+      continue;
+    }
+    if (path[i] === ".") {
+      i++;
+      while (i < end && path[i] >= "0" && path[i] <= "9") i++;
+      value = Number(path.slice(first, i));
+    } else if (negative) value = -value;
+    if (x === undefined) x = value;
+    else {
+      visit(x, value);
+      x = undefined;
+    }
+  }
+}
+
 export function parseRings(d) {
   const rings = [];
-  for (const chunk of d.split("M")) {
-    const nums = chunk.match(/-?\d+(?:\.\d+)?/g);
-    if (!nums || nums.length < 6) continue;
+  for (let start = d.indexOf("M"); start !== -1;) {
+    const next = d.indexOf("M", start + 1);
+    const end = next === -1 ? d.length : next;
     const bbox = [Infinity, Infinity, -Infinity, -Infinity];
+    let firstX, firstY, prevX, prevY;
     let twice = 0;
-    for (let i = 0; i + 1 < nums.length; i += 2) {
-      const x = +nums[i];
-      const y = +nums[i + 1];
-      const j = (i + 2) % nums.length;
-      twice += x * +nums[j + 1] - +nums[j] * y;
+    let count = 0;
+    forEachPoint(d, (x, y) => {
+      if (count === 0) {
+        firstX = x;
+        firstY = y;
+      } else {
+        twice += prevX * y - x * prevY;
+      }
+      prevX = x;
+      prevY = y;
       bbox[0] = Math.min(bbox[0], x);
       bbox[1] = Math.min(bbox[1], y);
       bbox[2] = Math.max(bbox[2], x);
       bbox[3] = Math.max(bbox[3], y);
+      count++;
+    }, start + 1, end);
+    if (count >= 3) {
+      twice += prevX * firstY - firstX * prevY;
+      rings.push({ d: d.slice(start, end), area: Math.abs(twice) / 2, bbox });
     }
-    rings.push({ d: `M${chunk}`, area: Math.abs(twice) / 2, bbox });
+    start = next;
   }
   return rings;
 }

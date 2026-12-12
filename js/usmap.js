@@ -16,22 +16,48 @@ function mapPlaces() {
 
 export function initMap(ctx) {
   const stage = $("#mapStage");
+  stage.inert = true;
+  const section = stage.closest("section");
   const svg = $("#usMap");
   const tools = $("#mapTools");
   const status = $("#mapStatus");
   const popover = $("#mapPopover");
   const scaleBar = $("#mapScale");
+  const scaleSpan = scaleBar.querySelector("span");
+  const scaleSmall = scaleBar.querySelector("small");
 
   let shapes = null;
   let projected = [];
+  let projectedById = new Map();
   let projectedCount = -1;
+  let filteredProjected = [];
+  let filteredAllowed = new Set();
+  let filterVersion = 0;
+  let visitedVersion = 0;
+  let trailDirty = true;
+  let dirty = true;
   let view = null;
   let full = null;
   let selected = null;
+  let popoverId = null;
   let frame = 0;
+  let stageW = 0;
+  let stageH = 0;
+  let lastBarPx = "";
+  let lastMilesText = "";
+  let lastNoteText = "";
+  let lastRenderSig = "";
+  let mountedMarks = new Map();
+  let toolsBuilt = false;
+  let toolsPlacesCount = -1;
+  let stateSelectEl = null;
+  let kindButtons = null;
+  let trailButtonEl = null;
   const pointers = new Map();
   let drag = null;
   let moved = false;
+
+  const isVisible = () => !section.hidden;
 
   const baseGroup = document.createElementNS(SVG, "g");
   const trailGroup = document.createElementNS(SVG, "g");
@@ -41,15 +67,45 @@ export function initMap(ctx) {
   function ensureProjected() {
     if (projectedCount === places.length) return;
     projected = [];
-    places.forEach((p) => {
-      if (p.lat == null || p.lon == null) return;
+    projectedById = new Map();
+    for (let i = 0; i < places.length; i++) {
+      const p = places[i];
+      if (p.lat == null || p.lon == null) continue;
       const xy = project(p.lon, p.lat);
-      if (xy) projected.push({ p, x: xy[0], y: xy[1] });
-    });
+      if (xy) {
+        const item = { p, x: xy[0], y: xy[1] };
+        projected.push(item);
+        projectedById.set(p.id, item);
+      }
+    }
     projectedCount = places.length;
   }
 
-  const size = () => ({ w: stage.clientWidth, h: stage.clientHeight });
+  function rebuildFiltered() {
+    ensureProjected();
+    filteredProjected = [];
+    filteredAllowed = new Set();
+    for (let i = 0; i < projected.length; i++) {
+      const item = projected[i];
+      const p = item.p;
+      if (mapState.kinds.has(p.kind) && (!mapState.state || p.states.includes(mapState.state))) {
+        filteredProjected.push(item);
+        filteredAllowed.add(p.id);
+      }
+    }
+    filterVersion++;
+    trailDirty = true;
+  }
+
+  function readSize() {
+    stageW = stage.clientWidth;
+    stageH = stage.clientHeight;
+  }
+
+  const size = () => {
+    if (stageW < 80 || stageH < 80) readSize();
+    return { w: stageW, h: stageH };
+  };
 
   function box() {
     const { w, h } = size();
@@ -96,15 +152,22 @@ export function initMap(ctx) {
     schedule();
   }
 
-  function cluster(visible, b) {
+  function clusterCells(b, pad) {
     const cells = new Map();
-    for (const item of visible) {
-      const key = `${Math.floor((item.x - b.x) / b.k / CELL)}:${Math.floor((item.y - b.y) / b.k / CELL)}`;
+    const invCell = 1 / (CELL * b.k);
+    const minX = b.x - pad;
+    const maxX = b.x + b.w + pad;
+    const minY = b.y - pad;
+    const maxY = b.y + b.h + pad;
+    for (let i = 0; i < filteredProjected.length; i++) {
+      const item = filteredProjected[i];
+      if (item.x <= minX || item.x >= maxX || item.y <= minY || item.y >= maxY) continue;
+      const key = (Math.floor(item.x * invCell) + 32768) * 65536 + (Math.floor(item.y * invCell) + 32768);
       const cell = cells.get(key);
       if (cell) cell.push(item);
       else cells.set(key, [item]);
     }
-    return [...cells.values()];
+    return cells;
   }
 
   function markerNode(item, k, tabbable, labeled) {
@@ -198,16 +261,46 @@ export function initMap(ctx) {
     const pxPerMile = 1 / (milesPerUnit * b.k);
     let miles = NICE_MILES[0];
     for (const m of NICE_MILES) if (m * pxPerMile <= 130) miles = m;
-    const width = miles * pxPerMile;
-    scaleBar.style.setProperty("--bar", `${width}px`);
-    scaleBar.querySelector("span").textContent = `${fmt(miles)} mi`;
-    scaleBar.querySelector("small").textContent = forAlaska
+    const width = `${(miles * pxPerMile).toFixed(2)}px`;
+    if (width !== lastBarPx) {
+      lastBarPx = width;
+      scaleBar.style.setProperty("--bar", width);
+    }
+    const milesText = `${fmt(miles)} mi`;
+    if (milesText !== lastMilesText) {
+      lastMilesText = milesText;
+      scaleSpan.textContent = milesText;
+    }
+    const noteText = forAlaska
       ? "Scale for Alaska, which is drawn at about a third of the lower 48 scale."
       : "Alaska is drawn at about a third of this scale.";
+    if (noteText !== lastNoteText) {
+      lastNoteText = noteText;
+      scaleSmall.textContent = noteText;
+    }
+  }
+
+  function renderTrail() {
+    if (!trailDirty) return;
+    trailDirty = false;
+    trailGroup.replaceChildren();
+    if (!mapState.trail) return;
+    const pts = [];
+    for (const id of visited) {
+      if (!filteredAllowed.has(id)) continue;
+      const item = projectedById.get(id);
+      if (item) pts.push(`${item.x.toFixed(1)},${item.y.toFixed(1)}`);
+    }
+    if (pts.length > 1) {
+      const line = document.createElementNS(SVG, "polyline");
+      line.setAttribute("points", pts.join(" "));
+      line.setAttribute("style", "fill:none;stroke:var(--accent);stroke-width:1.8;stroke-dasharray:6 5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke");
+      trailGroup.append(line);
+    }
   }
 
   function render() {
-    if (!view || !shapes) return;
+    if (!view || !shapes || !isVisible()) return;
     const { w } = size();
     if (w < 80) return;
     const b = box();
@@ -215,52 +308,69 @@ export function initMap(ctx) {
     renderScale(b);
 
     const pad = 40 * b.k;
-    const list = mapPlaces();
-    const allowed = new Set(list.map((p) => p.id));
-    const visible = projected.filter(
-      (i) => allowed.has(i.p.id) && i.x > b.x - pad && i.x < b.x + b.w + pad && i.y > b.y - pad && i.y < b.y + b.h + pad,
-    );
-    const groups = cluster(visible, b);
-    const nodes = [];
-    const tabbable = groups.length <= 150;
-    const singles = groups.filter((items) => items.length === 1).length;
+    const cells = clusterCells(b, pad);
+    const tabbable = cells.size <= 150;
+    let singles = 0;
+    for (const items of cells.values()) {
+      if (items.length === 1) singles++;
+    }
     const labeled = full.w / view.w >= 2.5 && singles <= 40;
-    for (const items of groups) {
-      nodes.push(items.length === 1 ? markerNode(items[0], b.k, tabbable, labeled) : clusterNode(items, b.k));
-    }
-    markGroup.replaceChildren(...nodes);
+    const sig = `${b.k.toFixed(6)}:${tabbable ? 1 : 0}:${labeled ? 1 : 0}:${selected || ""}:${filterVersion}:${visitedVersion}`;
 
-    trailGroup.replaceChildren();
-    if (mapState.trail) {
-      const pts = [...visited]
-        .map((id) => projected.find((i) => i.p.id === id))
-        .filter((i) => i && allowed.has(i.p.id));
-      if (pts.length > 1) {
-        const line = document.createElementNS(SVG, "polyline");
-        line.setAttribute("points", pts.map((i) => `${i.x.toFixed(1)},${i.y.toFixed(1)}`).join(" "));
-        line.setAttribute("style", "fill:none;stroke:var(--accent);stroke-width:1.8;stroke-dasharray:6 5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke");
-        trailGroup.append(line);
+    if (sig === lastRenderSig) {
+      for (const [key, entry] of mountedMarks) {
+        if (!cells.has(key)) {
+          entry.node.remove();
+          mountedMarks.delete(key);
+        }
       }
+      for (const [key, items] of cells) {
+        const prev = mountedMarks.get(key);
+        const count = items.length;
+        const firstId = items[0].p.id;
+        if (prev && prev.count === count && prev.firstId === firstId) continue;
+        const node = count === 1 ? markerNode(items[0], b.k, tabbable, labeled) : clusterNode(items, b.k);
+        if (prev) prev.node.replaceWith(node);
+        else markGroup.append(node);
+        mountedMarks.set(key, { node, count, firstId });
+      }
+    } else {
+      lastRenderSig = sig;
+      const nextMounted = new Map();
+      const nodes = [];
+      for (const [key, items] of cells) {
+        const node = items.length === 1 ? markerNode(items[0], b.k, tabbable, labeled) : clusterNode(items, b.k);
+        nodes.push(node);
+        nextMounted.set(key, { node, count: items.length, firstId: items[0].p.id });
+      }
+      markGroup.replaceChildren(...nodes);
+      mountedMarks = nextMounted;
     }
+
+    renderTrail();
     placePopover(b);
   }
 
   function placePopover(b) {
-    const item = selected && projected.find((i) => i.p.id === selected);
+    const item = selected ? projectedById.get(selected) : null;
     if (!item) {
       popover.hidden = true;
+      popoverId = null;
       return;
     }
     const px = (item.x - b.x) / b.k;
     const py = (item.y - b.y) / b.k;
     const p = item.p;
     popover.hidden = false;
-    popover.replaceChildren(
-      el("b", {}, p.name),
-      el("span", {}, placeLine(p)),
-      el("span", {}, `${areaText(p.acres)} acres`),
-      el("button", { type: "button", class: "text-btn", onclick: () => ctx.openPlace(p) }, "Open place"),
-    );
+    if (popoverId !== p.id) {
+      popoverId = p.id;
+      popover.replaceChildren(
+        el("b", {}, p.name),
+        el("span", {}, placeLine(p)),
+        el("span", {}, `${areaText(p.acres)} acres`),
+        el("button", { type: "button", class: "text-btn", onclick: () => ctx.openPlace(p) }, "Open place"),
+      );
+    }
     const { w, h } = size();
     popover.style.left = `${Math.min(Math.max(px, 120), w - 120)}px`;
     popover.style.top = `${py > h / 2 ? py - 16 : py + 20}px`;
@@ -269,40 +379,63 @@ export function initMap(ctx) {
 
   function updateStatus() {
     const list = mapPlaces();
-    const onMap = new Set(projected.map((i) => i.p.id));
-    const shown = list.filter((p) => onMap.has(p.id));
-    const away = list.length - shown.length;
-    const seen = shown.filter((p) => visited.has(p.id)).length;
-    const parts = [`${fmt(shown.length)} ${shown.length === 1 ? "place" : "places"} shown`, `${fmt(seen)} visited`];
+    let shown = 0;
+    let seen = 0;
+    let away = 0;
+    const awayNames = [];
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (projectedById.has(p.id)) {
+        shown++;
+        if (visited.has(p.id)) seen++;
+      } else {
+        away++;
+        if (awayNames.length < 3) awayNames.push(p.name);
+      }
+    }
+    const parts = [`${fmt(shown)} ${shown === 1 ? "place" : "places"} shown`, `${fmt(seen)} visited`];
     if (away) {
-      const names = list.filter((p) => !onMap.has(p.id)).map((p) => p.name);
-      parts.push(away <= 2 ? `${stateList(names)} ${away === 1 ? "is" : "are"} too far away to show` : `${fmt(away)} are too far away to show`);
+      parts.push(away <= 2 ? `${stateList(awayNames)} ${away === 1 ? "is" : "are"} too far away to show` : `${fmt(away)} are too far away to show`);
     }
     if (!mapState.kinds.size) parts.splice(0, 2, "Pick a type to see places");
     status.textContent = `${parts.join(". ")}.`;
   }
 
+  function syncStateOptions() {
+    if (toolsPlacesCount === places.length) return;
+    toolsPlacesCount = places.length;
+    stateSelectEl.replaceChildren(
+      el("option", { value: "" }, "All states"),
+      ...allStates().map((s) => el("option", { value: s, selected: s === mapState.state }, s)),
+    );
+  }
+
   function buildTools() {
-    const chipFor = (k) =>
-      el(
-        "button",
-        {
-          type: "button",
-          class: "chip layer",
-          "aria-pressed": String(mapState.kinds.has(k.id)),
-          style: `--chip:var(--k-${k.id})`,
-          onclick: () => {
-            if (!mapState.kinds.delete(k.id)) mapState.kinds.add(k.id);
-            selected = null;
-            refresh();
+    if (!toolsBuilt) {
+      toolsBuilt = true;
+      kindButtons = new Map();
+      const chipFor = (k) => {
+        const btn = el(
+          "button",
+          {
+            type: "button",
+            class: "chip layer",
+            "aria-pressed": String(mapState.kinds.has(k.id)),
+            style: `--chip:var(--k-${k.id})`,
+            onclick: () => {
+              if (!mapState.kinds.delete(k.id)) mapState.kinds.add(k.id);
+              btn.setAttribute("aria-pressed", String(mapState.kinds.has(k.id)));
+              selected = null;
+              refresh(false);
+            },
           },
-        },
-        el("i", { class: "swatch", "aria-hidden": "true" }),
-        k.label,
-      );
-    const stateSelect = el(
-      "select",
-      {
+          el("i", { class: "swatch", "aria-hidden": "true" }),
+          k.label,
+        );
+        kindButtons.set(k.id, btn);
+        return btn;
+      };
+      stateSelectEl = el("select", {
         "aria-label": "Show one state",
         onchange: (e) => {
           mapState.state = e.target.value;
@@ -310,31 +443,46 @@ export function initMap(ctx) {
           if (mapState.state && shapes.stateBounds[mapState.state]) fitTo(shapes.stateBounds[mapState.state], 0.25);
           else fitTo(shapes.bounds);
           clampView();
-          refresh();
+          refresh(false);
         },
-      },
-      el("option", { value: "" }, "All states"),
-      ...allStates().map((s) => el("option", { value: s, selected: s === mapState.state }, s)),
-    );
-    tools.replaceChildren(
-      el("div", { class: "chips" }, ...KINDS.map(chipFor)),
-      el(
-        "div",
-        { class: "map-row" },
-        el("label", { class: "select" }, stateSelect),
+      });
+      trailButtonEl = el(
+        "button",
+        {
+          type: "button",
+          class: "chip",
+          "aria-pressed": String(mapState.trail),
+          onclick: () => {
+            mapState.trail = !mapState.trail;
+            trailButtonEl.setAttribute("aria-pressed", String(mapState.trail));
+            trailDirty = true;
+            schedule();
+          },
+        },
+        "Connect visited",
+      );
+      tools.replaceChildren(
+        el("div", { class: "chips" }, ...KINDS.map(chipFor)),
         el(
-          "button",
-          { type: "button", class: "chip", "aria-pressed": String(mapState.trail), onclick: () => ((mapState.trail = !mapState.trail), refresh()) },
-          "Connect visited",
+          "div",
+          { class: "map-row" },
+          el("label", { class: "select" }, stateSelectEl),
+          trailButtonEl,
+          el("button", { type: "button", class: "btn", onclick: () => ctx.openArt() }, icon("print"), "Print art"),
         ),
-        el("button", { type: "button", class: "btn", onclick: () => ctx.openArt() }, icon("print"), "Print art"),
-      ),
-    );
+      );
+    } else {
+      for (const [id, btn] of kindButtons) btn.setAttribute("aria-pressed", String(mapState.kinds.has(id)));
+      trailButtonEl.setAttribute("aria-pressed", String(mapState.trail));
+      stateSelectEl.value = mapState.state;
+    }
+    syncStateOptions();
   }
 
-  function refresh() {
-    ensureProjected();
-    buildTools();
+  function refresh(syncControls = true) {
+    dirty = false;
+    rebuildFiltered();
+    if (syncControls) buildTools();
     updateStatus();
     schedule();
   }
@@ -440,20 +588,34 @@ export function initMap(ctx) {
     el("button", { type: "button", class: "icon-btn", "aria-label": "Reset view", onclick: () => (fitTo(shapes.bounds), clampView(), (selected = null), schedule()) }, icon("fit")),
   );
 
-  new ResizeObserver(() => schedule()).observe(stage);
-  onChange(() => {
+  new ResizeObserver(() => {
+    readSize();
+    if (isVisible()) schedule();
+  }).observe(stage);
+  onChange((reason) => {
+    if (reason && reason !== "visited") return;
+    visitedVersion++;
+    trailDirty = true;
+    if (!shapes || !isVisible()) {
+      dirty = true;
+      return;
+    }
     updateStatus();
     schedule();
   });
   ctx.landsReady.then(() => {
-    if (shapes) refresh();
+    if (shapes && isVisible()) refresh();
+    else dirty = true;
   });
 
   return {
     async show() {
       if (!shapes) {
         try {
-          shapes = await loadMapShapes();
+          const ready = await loadMapShapes();
+          // The user may have left the map during the fetch. A hidden stage has no size.
+          if (!isVisible() || shapes) return;
+          shapes = ready;
         } catch {
           status.textContent = "The map couldn't load. Reload the page to try again.";
           return;
@@ -468,9 +630,15 @@ export function initMap(ctx) {
         );
         const [x1, y1, x2, y2] = shapes.bounds;
         full = { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, w: (x2 - x1) * 1.12, h: (y2 - y1) * 1.12 };
+        readSize();
         fitTo(shapes.bounds);
+        stage.inert = false;
+        dirty = true;
+      } else {
+        readSize();
       }
-      refresh();
+      if (dirty || projectedCount !== places.length) refresh();
+      else schedule();
     },
   };
 }

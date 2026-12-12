@@ -87,13 +87,16 @@ async function boot() {
 
   function setPair(a, b) {
     pair = [a, b];
-    compare.animateNext();
     writeHash();
     compare.draw();
   }
 
+  let famousCache = { size: -1, list: [] };
   function shuffle() {
-    const famous = places.filter((p) => !p.kind.startsWith("state_"));
+    if (famousCache.size !== places.length) {
+      famousCache = { size: places.length, list: places.filter((p) => !p.kind.startsWith("state_")) };
+    }
+    const famous = famousCache.list;
     const draw = () => {
       const pool = Math.random() < 0.8 ? famous : places;
       return pool[Math.floor(Math.random() * pool.length)];
@@ -119,7 +122,6 @@ async function boot() {
     }
     const next = place.acres <= big.acres ? [big, place] : [place, big];
     pair = [next[0].id, next[1].id];
-    compare.animateNext();
     navigate("compare");
   }
   Object.assign(ctx, { shuffle, compareWith });
@@ -142,7 +144,9 @@ async function boot() {
 
   function route() {
     const target = parseHash();
-    if (target.a && target.b && getPlace(target.a) && getPlace(target.b)) pair = [getPlace(target.a).id, getPlace(target.b).id];
+    const a = getPlace(target.a);
+    const b = getPlace(target.b);
+    if (a && b && a !== b) pair = [a.id, b.id];
     show(target.view);
   }
 
@@ -163,7 +167,9 @@ async function boot() {
   route();
   document.documentElement.classList.add("ready");
 
-  setTimeout(() => {
+  const initial = parseHash();
+  const needsLandsNow = Boolean((initial.a && !getPlace(initial.a)) || (initial.b && !getPlace(initial.b)));
+  const startLands = () => {
     loadLands()
       .catch(() => {
         $("#landsError").hidden = false;
@@ -171,13 +177,16 @@ async function boot() {
       .finally(() => {
         resolveLands();
         const target = parseHash();
-        if (getPlace(target.a) && getPlace(target.b) && getPlace(target.a) !== getPlace(target.b)) {
-          pair = [getPlace(target.a).id, getPlace(target.b).id];
-        }
-        if (view === "compare") compare.draw();
-        syncChrome();
+        const a = getPlace(target.a);
+        const b = getPlace(target.b);
+        const changed = Boolean(a && b && a !== b && (a.id !== pair[0] || b.id !== pair[1]));
+        if (changed) pair = [a.id, b.id];
+        if (changed && view === "compare") compare.draw();
+        if (changed) syncChrome();
       });
-  }, 0);
+  };
+  if (needsLandsNow) setTimeout(startLands, 0);
+  else requestAnimationFrame(() => setTimeout(startLands, 0));
 }
 
 boot();

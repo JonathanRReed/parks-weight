@@ -86,7 +86,9 @@ export function initPlace(ctx) {
     if (event.target === dialog) dialog.close();
   });
   $("#placeClose").addEventListener("click", () => dialog.close());
-  onChange(() => dialog.open && render());
+  onChange((reason) => {
+    if (dialog.open && (!reason || reason === "visited" || reason === "saved")) render();
+  });
 
   return {
     open(place) {
