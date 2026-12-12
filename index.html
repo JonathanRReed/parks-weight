@@ -95,7 +95,7 @@
         html.dataset.font = font;
         return;
       }
-      ["instrument-serif-italic", "hanken-grotesk-normal"].forEach(function (name) {
+      ["instrument-serif-normal", "hanken-grotesk-normal"].forEach(function (name) {
         var link = document.createElement("link");
         link.rel = "preload";
         link.as = "font";
@@ -106,11 +106,16 @@
       });
     })();
   </script>
+  <link rel="preload" href="parks.json" as="fetch" crossorigin>
+  <link rel="preload" href="shapes.json" as="fetch" crossorigin>
   <script type="module" src="js/main.js"></script>
 </head>
 <body>
   <svg class="sprites" width="0" height="0" aria-hidden="true" focusable="false">
     <defs><path id="waffle-shape"/></defs>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M5 9L12 16L19 9" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-beside" viewBox="0 0 24 24"><circle cx="6" cy="12" r="5" fill="currentColor"/><circle cx="18" cy="12" r="4" stroke-width="2" stroke="currentColor" fill="none"/></symbol>
+    <symbol id="i-over" viewBox="0 0 24 24"><circle cx="9" cy="10" r="7" fill="currentColor"/><circle cx="15" cy="14" r="6" stroke-width="2" stroke="currentColor" fill="none"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M7 4h10v16l-5-3.2L7 20z"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M16 16l4 4"/></symbol>
@@ -128,7 +133,14 @@
 
   <header class="top">
     <a class="brand" href="#/compare" aria-label="Parks and Scale, home">
-      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M2.5 26L12 6l6 11 3-5 8.5 14z"/><path class="inner" d="M13 26l5-9 3.5 6 1.5-2.5L26 26z"/></svg>
+      <svg class="patch" viewBox="0 0 52 54" aria-hidden="true">
+        <path fill="#f6cf78" d="M2 10Q26 -5 50 10V29Q47 44 26 53Q5 44 2 29Z"/>
+        <path fill="#174837" d="M5 12Q26 -1 47 12V29Q43 43 26 50Q9 43 5 29Z"/>
+        <circle cx="31" cy="17" r="8" fill="#f5b652"/>
+        <path fill="#fff3d4" d="M6 31L20 11L30 26L35 20L46 33L35 28L30 32L20 20L17 23L15 22Z"/>
+        <path fill="#9ab58b" d="M7 32L21 27L29 34L36 31L43 34L32 35L26 46L18 41L23 37Z"/>
+        <path fill="#fff3d4" d="M18 30Q36 33 25 36T31 43L26 47Q14 39 24 36T18 30Z"/>
+      </svg>
       <span>Parks and Scale</span>
     </a>
     <nav class="tabs" aria-label="Sections">
@@ -170,20 +182,51 @@
 
     <section class="view" data-view="compare" aria-labelledby="compareTitle">
       <h2 class="sr-only" id="compareTitle">Compare the true size of two places</h2>
-      <p id="hint" class="hint" hidden>
-        <span>Both shapes share one scale. Tap a shape for the details.</span>
-        <button type="button" class="text-btn" id="hintClose">Got it</button>
-      </p>
+      <svg class="relief" aria-hidden="true" width="100%" height="100%">
+        <defs>
+          <path id="ridge" d="M-94 400C38 266 77 348 118 262S117 134 188 135S299 100 323 47S427 25 450 -78"/>
+          <g id="fold">
+            <use href="#ridge"/><use href="#ridge" x="-11" y="-8"/><use href="#ridge" x="-23" y="-13"/>
+            <use href="#ridge" x="-33" y="-23"/><use href="#ridge" x="-42" y="-30"/>
+          </g>
+          <g id="ridge-lines">
+            <use href="#fold"/><use href="#fold" x="-54" y="-34"/><use href="#fold" x="-103" y="-77"/>
+            <use href="#fold" x="-151" y="-130"/><use href="#fold" x="-209" y="-165"/>
+          </g>
+        </defs>
+        <use href="#ridge-lines"/>
+        <use href="#ridge-lines" x="100%" y="100%" class="opposite"/>
+      </svg>
       <div class="compare">
-        <figure id="plate" class="plate" aria-label="Two places drawn at the same scale"></figure>
-        <div class="side">
+        <div class="exhibit">
           <div id="captions" class="captions"></div>
-          <div id="fit" class="fit"></div>
+          <figure id="plate" aria-label="Two places drawn at the same scale"></figure>
+        </div>
+        <div class="plate-tools">
+          <div id="plateScale"></div>
+          <div class="arrange" role="group" aria-label="Boundary layout">
+            <button type="button" aria-pressed="true" id="beside"><svg class="icon" aria-hidden="true"><use href="#i-beside"/></svg>Side by side</button>
+            <button type="button" aria-pressed="false" id="overlay"><svg class="icon" aria-hidden="true"><use href="#i-over"/></svg>Overlay</button>
+          </div>
+          <svg class="north" viewBox="0 0 44 60" aria-label="North is up" role="img">
+            <text x="22" y="12" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700">N</text>
+            <circle cx="22" cy="37" r="15" fill="none" stroke="currentColor" opacity=".55"/>
+            <path fill="currentColor" d="M22 15L27 34L43 37L27 40L22 58L17 40L1 37L17 34Z"/>
+            <path fill="var(--sheet)" d="M22 19L22 37L26 34ZM22 37L40 37L27 39ZM22 37L22 54L18 40ZM22 37L5 37L17 35Z"/>
+          </svg>
+        </div>
+        <div class="result">
+          <div id="fit" class="fit" aria-live="polite" aria-atomic="true"></div>
           <div class="side-actions">
-            <button type="button" class="btn" id="shuffle"><svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg>Surprise me</button>
-            <button type="button" class="btn" id="share"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span id="shareLabel">Share</span></button>
+            <button type="button" class="btn primary" id="shuffle"><svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg>Surprise me</button>
+            <button type="button" class="btn" id="share"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span id="shareLabel" role="status">Share</span></button>
+            <button type="button" class="btn" id="pairArt"><svg class="icon" aria-hidden="true"><use href="#i-print"/></svg>Print art</button>
           </div>
         </div>
+        <p id="hint" class="hint" hidden>
+          <span>Both outlines use the same scale.</span>
+          <button type="button" class="text-btn" id="hintClose">Got it</button>
+        </p>
       </div>
     </section>
 

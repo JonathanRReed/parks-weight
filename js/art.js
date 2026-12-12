@@ -15,8 +15,11 @@ async function embeddedFontCss() {
   fontCss ??= Promise.all(
     FONT_FILES.map(async ([family, style, url]) => {
       const buffer = await (await fetch(url)).arrayBuffer();
+      const bytes = new Uint8Array(buffer);
       let binary = "";
-      new Uint8Array(buffer).forEach((b) => (binary += String.fromCharCode(b)));
+      for (let i = 0; i < bytes.length; i += 8192) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+      }
       const weight = family === "Hanken Grotesk" ? "400 700" : "400";
       return `@font-face{font-family:'${family}';font-style:${style};font-weight:${weight};src:url(data:font/woff2;base64,${btoa(binary)}) format('woff2')}`;
     }),
@@ -201,7 +204,9 @@ export function initArt(ctx) {
   }
 
   function print() {
-    printHost.innerHTML = svg;
+    const node = preview.firstElementChild;
+    if (node) printHost.replaceChildren(node.cloneNode(true));
+    else printHost.innerHTML = svg;
     printHost.dataset.orient = settings.kind === "usa" ? "landscape" : "portrait";
     document.body.classList.add("printing-art");
     const done = () => {

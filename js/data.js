@@ -88,12 +88,44 @@ export function ordered(a, b) {
   return a.acres >= b.acres ? [a, b] : [b, a];
 }
 
-let sortedCache = { size: -1, list: [] };
-export function bySize() {
+let sortedCache = { size: -1, asc: [], desc: null, name: null };
+const collator = new Intl.Collator();
+
+function ensureSizeCache() {
   if (sortedCache.size !== places.length) {
-    sortedCache = { size: places.length, list: places.slice().sort((a, b) => a.acres - b.acres) };
+    const asc = places.slice().sort((a, b) => a.acres - b.acres);
+    sortedCache = { size: places.length, asc, desc: null, name: null };
   }
-  return sortedCache.list;
+}
+
+export function bySize() {
+  ensureSizeCache();
+  return sortedCache.asc;
+}
+
+export function bySizeDesc() {
+  ensureSizeCache();
+  if (!sortedCache.desc) sortedCache.desc = sortedCache.asc.slice().reverse();
+  return sortedCache.desc;
+}
+
+export function byName() {
+  ensureSizeCache();
+  if (!sortedCache.name) sortedCache.name = places.slice().sort((a, b) => collator.compare(a.name, b.name));
+  return sortedCache.name;
+}
+
+const searchCache = new WeakMap();
+export function searchMeta(place) {
+  let hit = searchCache.get(place);
+  if (!hit) {
+    const name = place.name.toLowerCase();
+    const states = place.states.join(" ").toLowerCase();
+    const text = states ? `${name} ${states}` : name;
+    hit = { name, text, chooser: `${text} ${place.kind.replace("_", " ")}` };
+    searchCache.set(place, hit);
+  }
+  return hit;
 }
 
 export function sizeNeighbors(place) {
@@ -102,12 +134,20 @@ export function sizeNeighbors(place) {
   return { smaller: list[i - 1], larger: list[i + 1] };
 }
 
+let statesCache = { size: -1, map: new Map() };
 export function allStates(kind) {
-  const set = new Set();
-  places.forEach((p) => {
-    if (!kind || kind === "all" || p.kind === kind) p.states.forEach((s) => set.add(s));
-  });
-  return [...set].sort();
+  const key = kind || "all";
+  if (statesCache.size !== places.length) statesCache = { size: places.length, map: new Map() };
+  let hit = statesCache.map.get(key);
+  if (!hit) {
+    const set = new Set();
+    places.forEach((p) => {
+      if (key === "all" || p.kind === key) p.states.forEach((s) => set.add(s));
+    });
+    hit = [...set].sort();
+    statesCache.map.set(key, hit);
+  }
+  return hit;
 }
 
 const listFormat = new Intl.ListFormat("en", { style: "long", type: "conjunction" });

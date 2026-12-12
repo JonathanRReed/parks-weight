@@ -1,6 +1,6 @@
 import { KINDS, getPlace } from "./data.js";
 import { el, esc, fmt } from "./util.js";
-import { layoutFor, midpoint } from "./layout.js";
+import { forEachPoint, layoutFor, midpoint } from "./layout.js";
 
 const KM_PER_UNIT = 0.04;
 const PX_PER_MILE_PER_SCALE = (1 / KM_PER_UNIT) * 1.609344;
@@ -25,14 +25,18 @@ export const exportFonts = {
   advance: 7.8,
 };
 
+const paletteCache = new Map();
 export function readPalette(theme) {
+  let pal = paletteCache.get(theme);
+  if (pal) return pal;
   const probe = document.createElement("div");
   probe.dataset.theme = theme;
   probe.hidden = true;
   document.body.append(probe);
   const styles = getComputedStyle(probe);
-  const pal = Object.fromEntries(PALETTE_KEYS.map((k) => [k, styles.getPropertyValue(`--${k}`).trim()]));
+  pal = Object.fromEntries(PALETTE_KEYS.map((k) => [k, styles.getPropertyValue(`--${k}`).trim()]));
   probe.remove();
+  paletteCache.set(theme, pal);
   return pal;
 }
 
@@ -44,8 +48,13 @@ function layoutOf(place) {
   const { shape } = place;
   let hit = layouts.get(shape);
   if (!hit) {
-    // The label decides which pieces are drawn; see planLayout.
-    hit = layoutFor(shape, place);
+    const { d, bbox } = shape;
+    if (d.charCodeAt(0) === 77 && d.indexOf("M", 1) === -1) {
+      hit = { d, box: bbox, dx: 0, dy: 0, scattered: false, spread: false, span: 0, kept: 1 };
+    } else {
+      // The label decides which pieces are drawn; see planLayout.
+      hit = layoutFor(shape, place);
+    }
     layouts.set(shape, hit);
   }
   return hit;
@@ -119,18 +128,40 @@ export function thumb(place, side = 0) {
   );
 }
 
+export function updateThumbScale(svg, place, side = 0) {
+  let ring = svg.querySelector(".locator");
+  if (!side) {
+    svg.setAttribute("viewBox", fitBox(place));
+    if (ring) ring.remove();
+    return;
+  }
+  const box = layoutOf(place).box;
+  const [cx, cy] = midpoint(box);
+  svg.setAttribute("viewBox", `${cx - side / 2} ${cy - side / 2} ${side} ${side}`);
+  if (spanOf(box) < SPECK * side) {
+    const r = (RING * side).toFixed(2);
+    if (!ring) {
+      ring = el("circle", { class: "locator", cx, cy, r, style: `stroke:var(--k-${place.kind})` });
+      svg.append(ring);
+    } else {
+      ring.setAttribute("cx", cx);
+      ring.setAttribute("cy", cy);
+      ring.setAttribute("r", r);
+    }
+  } else if (ring) {
+    ring.remove();
+  }
+}
+
 const edgeCache = new Map();
 function edgePoint(place, side) {
   const key = `${place.id}:${side}`;
   if (edgeCache.has(key)) return edgeCache.get(key);
   const l = layoutOf(place);
-  const nums = l.d.match(/-?\d+(?:\.\d+)?/g) || [];
   let best = null;
-  for (let i = 0; i + 1 < nums.length; i += 2) {
-    const x = +nums[i];
-    const y = +nums[i + 1];
+  forEachPoint(l.d, (x, y) => {
     if (!best || (side === "left" ? x < best[0] : x > best[0])) best = [x, y];
-  }
+  });
   const point = best ? [best[0] + l.dx, best[1] + l.dy] : [0, 0];
   edgeCache.set(key, point);
   return point;
@@ -413,4 +444,81 @@ export function plateSvg({ big, small = null, ref = null, width, height, pal, fo
     title ||
     (small ? `${big.name} and ${small.name} drawn at the same scale` : yard ? `${big.name} outline, with Yellowstone's outline beside it at the same scale` : `${big.name} outline`);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(label)}">${parts.join("")}</svg>`;
+}
+
+function plateMetrics(big, small, width, height, overlay) {
+  const pair = [layoutOf(big), layoutOf(small)];
+  const [a, b] = pair.map(({ box }) => [box[2] - box[0], box[3] - box[1]]);
+  const gap = overlay ? 0 : Math.max(26, width * .095);
+  const span = overlay ? Math.max(a[0], b[0]) : a[0] + b[0];
+  const scale = Math.min((width - 36 - gap) / Math.max(1, span), (height - 32) / Math.max(1, a[1], b[1]));
+  const offset = overlay ? [0, 0] : [-(b[0] * scale + gap) / 2, (a[0] * scale + gap) / 2];
+  return { pair, scale, offset };
+}
+
+function plateScaleMarkup(width, scale) {
+  const bar = scaleBar(3, 10, scale * PX_PER_MILE_PER_SCALE, livePalette, liveFonts.sans, Math.min(width * .23, 100));
+  return `<svg width="${Math.ceil(bar.width + 76)}" height="28" role="img" aria-label="Scale bar, ${bar.spoken}">${bar.markup}</svg>`;
+}
+
+// The live comparison uses the same layout and distance units as the printable plates.
+// Translate each drawing independently, but scale the pair exactly once.
+export function comparisonPlate(big, small, width, height, overlay, scene) {
+  const id = `pair${++plateCount}`;
+  const { pair, scale, offset } = plateMetrics(big, small, width, height, overlay);
+
+  function specimen(place, i, role) {
+    const { box, d } = pair[i];
+    const [cx, cy] = midpoint(box);
+    const side = spanOf(box);
+    const key = id + role;
+    const tiny = side * scale < 16;
+    const x = width / 2 + offset[i];
+    const y = height / 2;
+    const art = tiny ? "" : `<g clip-path="url(#${key}clip)">
+      <g transform="translate(${cx - side / 2} ${cy - side / 2}) scale(${side / 400})">${scene(place, key + "pine", role)}</g>
+    </g>`;
+    return `<g data-role="${role}" data-tiny="${tiny ? "1" : "0"}" transform="translate(${x} ${y})">
+      <defs>
+        <path id="${key}" d="${d}"/>
+        <clipPath id="${key}clip"><use href="#${key}"/></clipPath>
+      </defs>
+      ${tiny ? '<circle r="13" fill="transparent" stroke="currentColor" stroke-width="2"/>' : ""}
+      <g data-scale="1" transform="scale(${scale}) translate(${-cx} ${-cy})">
+        <use data-halo="1" href="#${key}" fill="currentColor" stroke="var(--sheet)" stroke-width="${(tiny ? 0 : 6) / scale}" stroke-linejoin="round"/>
+        ${art}
+        <use class="boundary" href="#${key}" stroke="currentColor" stroke-width="${(tiny ? .6 : 1.6) / scale}" stroke-linejoin="round" fill="transparent"/>
+      </g>
+    </g>`;
+  }
+  return {
+    drawing: `<svg data-pair="${esc(big.id)}:${esc(small.id)}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(big.name)} and ${esc(small.name)} at the same scale">
+      ${specimen(big, 0, "big")}${specimen(small, 1, "small")}
+    </svg>`,
+    scale: plateScaleMarkup(width, scale),
+  };
+}
+
+// Reuse existing specimen SVG nodes when only layout mode or container size changes for the same pair.
+export function updateComparisonPlate(container, scaleHost, big, small, width, height, overlay) {
+  const svg = container.firstElementChild;
+  if (!svg || svg.dataset.pair !== `${big.id}:${small.id}`) return false;
+  const roles = [svg.querySelector('[data-role="big"]'), svg.querySelector('[data-role="small"]')];
+  if (!roles[0] || !roles[1]) return false;
+  const { pair, scale, offset } = plateMetrics(big, small, width, height, overlay);
+  const tinies = pair.map(({ box }) => (spanOf(box) * scale < 16 ? "1" : "0"));
+  if (roles[0].dataset.tiny !== tinies[0] || roles[1].dataset.tiny !== tinies[1]) return false;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  for (let i = 0; i < 2; i++) {
+    const tiny = tinies[i] === "1";
+    const [cx, cy] = midpoint(pair[i].box);
+    const g = roles[i];
+    g.setAttribute("transform", `translate(${width / 2 + offset[i]} ${height / 2})`);
+    const scaled = g.querySelector('[data-scale="1"]');
+    scaled.setAttribute("transform", `scale(${scale}) translate(${-cx} ${-cy})`);
+    scaled.querySelector('[data-halo="1"]').setAttribute("stroke-width", String((tiny ? 0 : 6) / scale));
+    scaled.querySelector(".boundary").setAttribute("stroke-width", String((tiny ? .6 : 1.6) / scale));
+  }
+  scaleHost.innerHTML = plateScaleMarkup(width, scale);
+  return true;
 }

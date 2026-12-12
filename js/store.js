@@ -33,16 +33,16 @@ export const onChange = (fn) => {
   listeners.add(fn);
   return () => listeners.delete(fn);
 };
-const emit = () => listeners.forEach((fn) => fn());
+const emit = (reason) => listeners.forEach((fn) => fn(reason));
 
-function flip(set, key, id) {
+function flip(set, key, id, reason) {
   if (!set.delete(id)) set.add(id);
   persist(key, set);
-  emit();
+  emit(reason);
 }
 
-export const toggleVisited = (id) => flip(visited, VISITED_KEY, id);
-export const toggleSaved = (id) => flip(saved, SAVED_KEY, id);
+export const toggleVisited = (id) => flip(visited, VISITED_KEY, id, "visited");
+export const toggleSaved = (id) => flip(saved, SAVED_KEY, id, "saved");
 
 const FONT_KEY = "pas-font";
 export const THEMES = ["system", "light", "dark"];
@@ -64,17 +64,17 @@ function save(key, value) {
 }
 
 function applyTheme(pref) {
+  const resolved = pref === "system" ? (dark.matches ? "dark" : "light") : pref;
   html.dataset.themePref = pref;
-  html.dataset.theme = pref === "system" ? (dark.matches ? "dark" : "light") : pref;
-  const color = getComputedStyle(html).getPropertyValue("--paper").trim();
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
+  html.dataset.theme = resolved;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "dark" ? "#18281f" : "#f1e9d6");
 }
 
 export function setThemePref(pref) {
   if (!THEMES.includes(pref)) return;
   save(THEME_KEY, pref);
   applyTheme(pref);
-  emit();
+  emit("theme");
 }
 
 export function setFont(font) {
@@ -82,13 +82,13 @@ export function setFont(font) {
   save(FONT_KEY, font);
   if (font === "field") delete html.dataset.font;
   else html.dataset.font = font;
-  emit();
+  emit("font");
 }
 
 dark.addEventListener("change", () => {
   if (getThemePref() !== "system") return;
   applyTheme("system");
-  emit();
+  emit("theme");
 });
 
 export function hintSeen() {

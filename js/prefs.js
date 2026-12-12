@@ -58,6 +58,8 @@ export function initPrefs() {
   }
 
   addEventListener("resize", () => panel.matches(":popover-open") && place());
-  onChange(sync);
+  onChange((reason) => {
+    if (!reason || reason === "theme" || reason === "font") sync();
+  });
   sync();
 }

@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LABEL_TOLERANCE, labelKm2, layoutFor, parseRings, planLayout } from "../js/layout.js";
+import { LABEL_TOLERANCE, forEachPoint, labelKm2, layoutFor, parseRings, planLayout } from "../js/layout.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(join(root, file), "utf8");
@@ -88,6 +88,18 @@ const parks = data["parks.json"];
 const parkShapes = data["shapes.json"].parks;
 const lands = data["lands.json"];
 const landShapes = data["land-shapes.json"].lands;
+
+// Fractional coordinates matter for small islands. Compare the fast reader to native numeric conversion.
+check("outline coordinates match the source paths", [...parkShapes, ...landShapes].map(({ d, name }, index) => {
+  const expected = d.match(/-?\d+(?:\.\d+)?/g) ?? [];
+  let cursor = 0;
+  let mismatch = false;
+  forEachPoint(d, (x, y) => {
+    if (x !== Number(expected[cursor]) || y !== Number(expected[cursor + 1])) mismatch = true;
+    cursor += 2;
+  });
+  return (mismatch || cursor !== expected.length) && (name || `outline ${index}`);
+}));
 
 const parkNames = parks.map((p) => p.name);
 const shapeNames = parkShapes.map((s) => s.name);
