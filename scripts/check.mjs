@@ -354,12 +354,13 @@ if (process.platform !== "win32") {
 }
 
 // The source repository belongs to the code, and the code identifies the app it builds.
+// The app has no ratings or reviews, so it avoids the WebApplication rich-result type.
 const schema = JSON.parse(read("index.html").match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
-const app = schema["@graph"].find((node) => node["@type"] === "WebApplication");
+const app = schema["@graph"].find((node) => node["@id"] === "https://pw.jonathanrreed.com/#app");
 const source = schema["@graph"].find((node) => node["@type"] === "SoftwareSourceCode");
 check("the source record points to the web app", [
-  (!app || app.codeRepository) && "expected a WebApplication without codeRepository",
-  (!source?.codeRepository || source.targetProduct?.["@id"] !== app?.["@id"]) && "missing source repository or app link",
+  (app?.["@type"] !== "CreativeWork" || app.codeRepository) && "expected a CreativeWork without codeRepository",
+  (!source?.codeRepository || source.about?.["@id"] !== app?.["@id"]) && "missing source repository or app link",
 ]);
 
 console.log(failures.length ? `\n${failures.length} check(s) failed.` : "\nAll checks passed.");
